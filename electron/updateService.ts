@@ -218,10 +218,13 @@ export class UpdateService {
   private async fetchAssetStream(
     directUrl: string,
     useMirror: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    fallbackMirror = false
   ): Promise<Response> {
     const candidates = useMirror
       ? [...DOWNLOAD_MIRRORS.map((prefix) => `${prefix}${directUrl}`), directUrl]
+      : fallbackMirror
+      ? [directUrl, ...DOWNLOAD_MIRRORS.map((prefix) => `${prefix}${directUrl}`)]
       : [directUrl];
 
     let lastError: Error | null = null;
@@ -244,7 +247,10 @@ export class UpdateService {
     throw lastError ?? new Error('无法连接安装包下载地址');
   }
 
-  public async downloadUpdate(options?: { useMirror?: boolean }): Promise<UpdateStatePayload> {
+  public async downloadUpdate(options?: {
+    useMirror?: boolean;
+    fallbackMirror?: boolean;
+  }): Promise<UpdateStatePayload> {
     if (this.state.stage === 'downloading') {
       return this.getState();
     }
@@ -256,6 +262,7 @@ export class UpdateService {
     }
 
     const useMirror = options?.useMirror ?? this.state.useMirror ?? false;
+    const fallbackMirror = options?.fallbackMirror ?? false;
     const rawName =
       this.state.assetName || `AnyPet-Setup-${this.state.latestVersion || 'latest'}.exe`;
     const safeFileName = rawName.replace(/[<>:"/\\|?*]/g, '_');
@@ -286,7 +293,12 @@ export class UpdateService {
 
     let writeStream: fs.WriteStream | null = null;
     try {
-      const res = await this.fetchAssetStream(this.assetDownloadUrl, useMirror, controller.signal);
+      const res = await this.fetchAssetStream(
+        this.assetDownloadUrl,
+        useMirror,
+        controller.signal,
+        fallbackMirror
+      );
       const headerLen = Number.parseInt(res.headers.get('content-length') || '0', 10) || 0;
       const totalBytes = headerLen || this.state.totalBytes || 0;
 

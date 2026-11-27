@@ -6,6 +6,7 @@ interface GuideModalProps {
   hasUpdate: boolean;
   onOpenReminders: () => void;
   onOpenUpdate: () => void;
+  onOpenWhatsNew: () => void;
   onClose: () => void;
 }
 
@@ -14,6 +15,7 @@ export default function GuideModal({
   hasUpdate,
   onOpenReminders,
   onOpenUpdate,
+  onOpenWhatsNew,
   onClose,
 }: GuideModalProps) {
   useEffect(() => {
@@ -213,6 +215,28 @@ export default function GuideModal({
             >
               <Download size={13} />
               {hasUpdate ? '发现新版本 · 立即更新' : '检查更新'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenWhatsNew();
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '7px 12px',
+                borderRadius: 9,
+                border: '1px solid rgba(255,255,255,0.14)',
+                background: 'rgba(255,255,255,0.05)',
+                color: '#cbd5e1',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <Sparkles size={13} />
+              近期更新
             </button>
           </div>
 

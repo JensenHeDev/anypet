@@ -11,11 +11,11 @@
   - **严格原图锁定**：所有 AI 风格始终基于最初上传的原照片重绘并持久化原照，杜绝风格切换时的二次加工失真。
   - **同会话风格缓存**：同一次编辑中已生成的风格自动缓存，切换对比零额外 API 费用。
 - **🍮 2.5D 果冻物理引擎**：24 条带切片变形 + 一维阻尼弹簧系统，拖拽拉伸、抛掷弹跳、落地挤压、呼吸起伏都具备丝滑 Q 弹手感；支持 **全屏自由漫游** 与 **底栏行走** 两种模式。
-- **💬 趣味对话气泡 & 自定义定时提醒**：摸头、戳戳、抛甩、打闹时桌宠自动冒俏皮气泡；支持自由配置**每日定点提醒**（吃饭 / 下班 / 早睡，支持仅工作日）与**间隔循环提醒**（喝水 / 活动颈椎），到点桌宠蹦跳冒泡提醒。
+- **💬 趣味对话气泡 & 自定义定时提醒**：摸头、戳戳、抛甩、打闹时桌宠自动冒俏皮气泡；支持自由配置**每日定点提醒**（吃饭 / 下班 / 早睡，支持仅工作日）与**间隔循环提醒**（喝水 / 活动颈椎），**1 秒精准调度**、保存即生效，到点桌宠蹦跳冒泡并同步发送 **Windows 原生系统通知**（提醒气泡防覆盖、音效免手势必响）。
 - **👀 点睛成精动态表情**：为静物照片叠加跟随光标/互动目标的动态大眼与腮红，支持开心 `^ ^`、困倦 `u u`、眩晕 `@ @`、生气斜眉、被撞 `> <` 等丰富表情。
 - **⚔️ 多桌宠互动系统**：桌面有 ≥ 2 只桌宠时自动上演**蓄力偷袭撞击（含反击）**、**互相贴贴蹭蹭**、**恶作剧吓一跳**等戏码，也支持右键随时指挥偷袭。
 - **⌨️ 办公防打扰与一键收纳**：全局老板键 **`Ctrl+Alt+H`**（及顶栏 / 托盘 / 右键）一键收纳全部桌宠并记忆阵容，忙完一键恢复；另有**专注防误触穿透模式**与**开机自动启动**。
-- **📦 宠物分享包 & 应用内更新**：衣柜支持 `.anypet` 宠物包一键导出与导入分享；内置「使用指南」与 **GitHub Releases 应用内检查更新**（含实时下载进度条、国内镜像加速与一键覆盖重启）。
+- **📦 宠物分享包 & 自动更新体验**：衣柜支持 `.anypet` 宠物包一键导出与导入分享；内置「使用指南」、**关于与更新中心**（支持**后台自动下载更新**、国内镜像自动回退、进度条与一键静默覆盖升级）、**升级后「What's New」跨版本更新弹窗**与可关闭的 GitHub Star 引导横幅。
 
 ---
 
@@ -24,8 +24,8 @@
 ### 1. 安装与运行
 
 #### 方式一：直接安装 Windows 安装包（推荐）
-1. 前往 [GitHub Releases](https://github.com/Adkins7/anypet/releases) 下载最新版 `万物桌宠 AnyPet-Setup-1.3.0.exe` 并安装（或本地运行 `npm run dist` 后在 `release/` 目录获取）。
-2. 启动后即可在桌面看到桌宠，系统托盘会出现 AnyPet 图标；后续新版本可直接在软件顶栏版本号处点击「检查更新」一键升级，无需手动重新下载。
+1. 前往 [GitHub Releases](https://github.com/Adkins7/anypet/releases) 下载最新版 `万物桌宠 AnyPet-Setup-1.3.1.exe` 并安装（或本地运行 `npm run dist` 后在 `release/` 目录获取）。
+2. 启动后即可在桌面看到桌宠，系统托盘会出现 AnyPet 图标；后续新版本可在软件顶栏版本号处点击打开「关于与检查更新」一键升级（也可开启「自动下载更新」在后台自动拉取安装包），升级重启后会自动弹出本次更新日志。
 
 #### 方式二：源码开发 / 本地构建
 环境要求：**Node.js >= 18**、Windows 10/11。
@@ -63,7 +63,7 @@ npm run dist
 | **右键桌宠** | 调整体型/活泼度、开关眼睛/描边/转向/漫游/自动互动、**⚡ 立刻偷袭其他桌宠**、克隆分身、编辑造型、收回衣柜或一键收纳全部 |
 | **全局老板键 `Ctrl+Alt+H`** | 任意界面下一键收纳全部桌宠，再按一次一键恢复刚才的桌面桌宠阵容 |
 | **顶栏「提醒」按钮** | 配置日常互动气泡开关、每日定点提醒（吃饭/下班/休息）与间隔循环提醒（喝水/护眼） |
-| **系统托盘菜单** | 打开造物工坊、一键收纳/恢复、防误触穿透、开机自启动、使用指南与检查更新 |
+| **系统托盘菜单** | 打开造物工坊、一键收纳/恢复、防误触穿透、开机自启动、使用指南、近期更新日志与检查更新 |
 
 ### 4. 命令行快捷导入（可选）
 支持通过启动参数直接将本地图片导入造物工坊甚至自动部署：
@@ -72,7 +72,7 @@ npm run dist
 ```
 
 ### 5. 自动发版（GitHub Actions）
-仓库已内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)：更新 `package.json` 版本号并推送 `v*` 标签（如 `git tag v1.3.0 && git push origin main --tags`）后，GitHub 云端会自动构建 Windows 安装包并发布到 GitHub Releases，所有客户端即可在软件内检测到更新。
+仓库已内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)：更新 `package.json` 版本号与 `src/shared/changelog.ts` 更新日志并推送 `v*` 标签（如 `git tag v1.3.1 && git push origin main --tags`）后，GitHub 云端会自动构建 Windows 安装包并发布到 GitHub Releases，所有客户端即可在软件内检测到更新。
 
 ---
 
@@ -94,19 +94,23 @@ anypet/
 │   ├── updateService.ts          # 零依赖 GitHub Releases 检查更新、流式进度下载、镜像加速与一键覆盖安装
 │   └── starterPets.ts            # 内置默认桌宠数据
 ├── src/
-│   ├── shared/types.ts           # 跨进程共享类型定义（PetProfile / GlobalSettings / UpdateState / AnyPetBridge）
+│   ├── shared/
+│   │   ├── types.ts              # 跨进程共享类型定义（PetProfile / GlobalSettings / UpdateState / AnyPetBridge）
+│   │   └── changelog.ts          # 内置结构化版本更新日志与跨版本 semver 聚合工具
 │   ├── stage/                    # 桌面透明舞台（纯 Canvas 2D 引擎 + 对话气泡层）
-│   │   ├── StageApp.tsx          # 舞台主循环、鼠标穿透检测、脏矩形重绘、气泡追踪、定时提醒调度、右键菜单
+│   │   ├── StageApp.tsx          # 舞台主循环、鼠标穿透检测、脏矩形重绘、气泡追踪、1秒精准定时提醒、右键菜单
 │   │   ├── JellyRenderer.ts      # 24 条带 2.5D 果冻切片渲染器、贴纸描边缓存、多姿态切换、动态眼睛表情
 │   │   ├── PetEntity.ts          # 桌宠状态机、一维弹簧物理（Spring1D）、重力/碰撞/拖拽/摸头检测
 │   │   ├── PetInteractionManager.ts # 多桌宠互动调度器（偷袭冲刺、击飞反击、贴贴、吓一跳）
 │   │   ├── ParticleSystem.ts     # 轻量粒子系统（爱心、睡眠 Zzz、尘土、撞击 💥/💢/❗）
 │   │   └── soundEffects.ts       # Web Audio API 零素材合成音效引擎（含轻柔提醒提示音）
 │   └── studio/                   # 造物工坊与衣柜管理 UI
-│       ├── StudioApp.tsx         # 顶栏快捷控制、宠物衣柜管理、.anypet 宠物包导入导出
+│       ├── StudioApp.tsx         # 顶栏快捷控制、宠物衣柜管理、.anypet 宠物包导入导出、升级弹窗触发
 │       ├── CutoutEditor.tsx      # 不可变原图锁定、画笔精修、AI 4 姿态切分与同会话风格缓存
 │       ├── RemindersModal.tsx    # 趣味气泡与自定义每日定点/间隔提醒配置弹窗
-│       ├── UpdateModal.tsx       # GitHub 应用内检查更新与实时下载进度条弹窗
+│       ├── UpdateModal.tsx       # 关于与检查更新面板（自动下载开关、快捷入口、下载进度条与镜像加速）
+│       ├── WhatsNewModal.tsx     # 升级后自动弹出的跨版本「What's New」更新日志弹窗
+│       ├── StarBanner.tsx        # 共享关闭状态的可永久关闭 GitHub Star 引导横幅
 │       ├── GuideModal.tsx        # 内置卡片式使用指南弹窗
 │       ├── bgRemoval.ts          # 基于 @imgly/background-removal + onnxruntime-web 的本地离线抠图
 │       ├── spriteSheetUtils.ts   # 2×2 多姿态精灵图智能切分与脚底对齐归一化
@@ -123,7 +127,7 @@ anypet/
 
 2. **多桌宠互动状态机与对话气泡（`PetInteractionManager` + `StageApp`）**
    - 独立于单宠状态机，周期性在空闲/漫步/睡眠状态的桌宠中撮合互动，用户拖拽始终拥有最高优先级。
-   - 气泡采用 DOM 覆盖层 + RAF `translate3d` 直接追踪定位，零额外 React 重渲染；提醒调度常驻透明舞台进程，关闭主窗口依然准时触发，一键收纳状态下自动静音防打扰。
+   - 气泡采用 DOM 覆盖层 + RAF `translate3d` 直接追踪定位，零额外 React 重渲染；提醒调度以 1 秒精度常驻透明舞台进程（保存设置立即生效、提醒气泡不被普通互动覆盖），同步弹出 Windows 原生系统通知，一键收纳状态下自动静音防打扰。
 
 3. **透明舞台性能优化**
    - **鼠标智能穿透**：通过 `stageWin.setIgnoreMouseEvents(ignore, { forward: true })` 与 `hitTestTopPet` 联动，仅在光标悬停于桌宠不透明像素、气泡或菜单时捕获鼠标事件。
@@ -133,7 +137,7 @@ anypet/
 4. **本地 AI 抠图、原图持久化与零依赖更新**
    - 抠图依赖 `@imgly/background-removal` 与 `onnxruntime-web`，通过 `scripts/copy-ort.mjs` 将 WASM 资源内置到 `public/ort/` 并经由自定义 `app://` 协议本地加载，完全离线可用。
    - 桌宠元信息、多姿态精灵图与原始上传照片分离存储于系统 `userData/anypet-data/` 目录（`state.json` + `pets/<id>*.png|jpg|svg`），避免超大 Base64 JSON 阻塞启动与写入。
-   - 更新服务基于 Electron 内置 Fetch 流式下载 GitHub Releases 资产，不引入额外运行时依赖，兼容 NSIS 静默覆盖安装并完整保留 `userData` 用户数据。
+   - 更新服务基于 Electron 内置 Fetch 流式下载 GitHub Releases 资产，支持后台自动下载更新（含直连失败自动回退国内加速镜像）与 NSIS 静默覆盖安装并完整保留 `userData` 用户数据；内置结构化 `changelog.ts` 与 `lastSeenVersion` 版本记忆，实现离线零延迟跨版本升级弹窗。
 
 ---
 

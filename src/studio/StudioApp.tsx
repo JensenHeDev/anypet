@@ -26,10 +26,12 @@ import type {
   StudioModalTarget,
   UpdateStatePayload,
 } from '../shared/types';
+import { GITHUB_REPO_URL, compareSemver } from '../shared/changelog';
 import CutoutEditor from './CutoutEditor';
 import GuideModal from './GuideModal';
 import RemindersModal from './RemindersModal';
 import UpdateModal from './UpdateModal';
+import WhatsNewModal from './WhatsNewModal';
 
 type TabKey = 'workshop' | 'wardrobe';
 
@@ -56,12 +58,14 @@ export default function StudioApp() {
   const [editingPet, setEditingPet] = useState<PetProfile | null>(null);
   const [autoImport, setAutoImport] = useState<AutoImportPayload | null>(null);
   const [activeModal, setActiveModal] = useState<StudioModalTarget | null>(null);
+  const [whatsNewMode, setWhatsNewMode] = useState<'post-update' | 'history'>('history');
+  const [whatsNewPrevVersion, setWhatsNewPrevVersion] = useState<string | undefined>(undefined);
   const [wardrobeToast, setWardrobeToast] = useState<{ text: string; isError?: boolean } | null>(
     null
   );
   const [updateState, setUpdateState] = useState<UpdateStatePayload>({
     stage: 'idle',
-    currentVersion: '1.3.0',
+    currentVersion: '1.3.1',
   });
 
   const showWardrobeToast = (text: string, isError = false) => {
@@ -73,13 +77,21 @@ export default function StudioApp() {
 
   useEffect(() => {
     let mounted = true;
-    window.anypet.getState().then((initial) => {
-      if (mounted) setState(initial);
-    });
+    Promise.all([window.anypet.getState(), window.anypet.getUpdateState()]).then(
+      ([initial, initialUpdate]) => {
+        if (!mounted) return;
+        setState(initial);
+        setUpdateState(initialUpdate);
 
-    window.anypet.getUpdateState().then((u) => {
-      if (mounted) setUpdateState(u);
-    });
+        const lastSeen = initial.settings.lastSeenVersion;
+        const currVer = initialUpdate.currentVersion;
+        if (currVer && (!lastSeen || compareSemver(currVer, lastSeen) > 0)) {
+          setWhatsNewPrevVersion(lastSeen);
+          setWhatsNewMode('post-update');
+          setActiveModal((curr) => curr ?? 'whatsnew');
+        }
+      }
+    );
 
     window.anypet.consumePendingImport().then((pending) => {
       if (mounted && pending) {
@@ -105,7 +117,11 @@ export default function StudioApp() {
     });
 
     const offOpenModal = window.anypet.onStudioOpenModal((modal) => {
-      if (mounted) setActiveModal(modal);
+      if (!mounted) return;
+      if (modal === 'whatsnew') {
+        setWhatsNewMode('history');
+      }
+      setActiveModal(modal);
     });
 
     const offEdit = window.anypet.onStudioEditPet((petId) => {
@@ -157,6 +173,41 @@ export default function StudioApp() {
     } else {
       showWardrobeToast(res.error || '导入宠物包失败', true);
     }
+  };
+
+  const showStarBanner = !state.settings.starPromptDismissed;
+
+  const handleDismissStar = () => {
+    void window.anypet.updateSettings({ starPromptDismissed: true });
+  };
+
+  const handleStarClick = () => {
+    void window.anypet.openExternalUrl(GITHUB_REPO_URL);
+    void window.anypet.updateSettings({ starPromptDismissed: true });
+    if (activeCount > 0) {
+      void window.anypet.testPetBubble({
+        text: '⭐ 谢谢主人的 Star，爱你哟~',
+        tone: 'reminder',
+        durationMs: 6500,
+      });
+    }
+  };
+
+  const openWhatsNewHistory = () => {
+    setWhatsNewMode('history');
+    setActiveModal('whatsnew');
+  };
+
+  const handleCloseWhatsNew = () => {
+    const currVer = updateState.currentVersion;
+    const lastSeen = state.settings.lastSeenVersion;
+    if (
+      whatsNewMode === 'post-update' ||
+      (currVer && (!lastSeen || compareSemver(currVer, lastSeen) > 0))
+    ) {
+      void window.anypet.updateSettings({ lastSeenVersion: currVer });
+    }
+    setActiveModal(null);
   };
 
   const handleExportPack = async (pet: PetProfile) => {
@@ -689,7 +740,30 @@ export default function StudioApp() {
       )}
 
       {activeModal === 'update' && (
-        <UpdateModal updateState={updateState} onClose={() => setActiveModal(null)} />
+        <UpdateModal
+          updateState={updateState}
+          autoDownloadUpdate={Boolean(state.settings.autoDownloadUpdate)}
+          showStarBanner={showStarBanner}
+          onToggleAutoDownload={(enabled) =>
+            void window.anypet.updateSettings({ autoDownloadUpdate: enabled })
+          }
+          onStarClick={handleStarClick}
+          onDismissStar={handleDismissStar}
+          onOpenWhatsNew={openWhatsNewHistory}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'whatsnew' && (
+        <WhatsNewModal
+          currentVersion={updateState.currentVersion}
+          previousVersion={whatsNewPrevVersion}
+          mode={whatsNewMode}
+          showStarBanner={showStarBanner}
+          onStarClick={handleStarClick}
+          onDismissStar={handleDismissStar}
+          onClose={handleCloseWhatsNew}
+        />
       )}
 
       {activeModal === 'guide' && (
@@ -698,6 +772,7 @@ export default function StudioApp() {
           hasUpdate={hasNewUpdate}
           onOpenReminders={() => setActiveModal('reminders')}
           onOpenUpdate={() => setActiveModal('update')}
+          onOpenWhatsNew={openWhatsNewHistory}
           onClose={() => setActiveModal(null)}
         />
       )}

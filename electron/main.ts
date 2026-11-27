@@ -7,6 +7,7 @@ import {
   Menu,
   nativeImage,
   net,
+  Notification,
   protocol,
   screen,
   shell,
@@ -44,6 +45,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.setAppUserModelId('com.anypet.desktop');
+// Allow desktop pet reminder chimes to play without prior clicks inside the transparent stage window
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
@@ -93,6 +96,8 @@ let pendingImport: AutoImportPayload | null = parseImportFromArgv(process.argv);
 
 const petStore = new PetStore();
 
+let autoDownloadNotifiedVersion: string | null = null;
+
 function broadcastUpdateState(state: UpdateStatePayload): void {
   if (studioWin && !studioWin.isDestroyed()) {
     studioWin.webContents.send('update:state', state);
@@ -101,6 +106,34 @@ function broadcastUpdateState(state: UpdateStatePayload): void {
 }
 
 const updateService = new UpdateService(isDev, broadcastUpdateState);
+
+function maybeAutoDownloadUpdate(state: UpdateStatePayload): void {
+  if (!petStore.loadState().settings.autoDownloadUpdate) return;
+  if (state.stage !== 'available' || !state.assetName) return;
+  void updateService
+    .downloadUpdate({ useMirror: false, fallbackMirror: true })
+    .then((result) => {
+      if (
+        result.stage === 'downloaded' &&
+        result.latestVersion &&
+        autoDownloadNotifiedVersion !== result.latestVersion &&
+        Notification.isSupported()
+      ) {
+        autoDownloadNotifiedVersion = result.latestVersion;
+        try {
+          const n = new Notification({
+            title: `万物桌宠 AnyPet v${result.latestVersion} 已就绪`,
+            body: '新版本安装包已在后台自动下载完成，点击立即查看并安装更新。',
+            icon: createTrayIcon(),
+          });
+          n.on('click', () => openStudioWindow(undefined, 'update'));
+          n.show();
+        } catch {
+          // ignore notification error
+        }
+      }
+    });
+}
 
 function syncAutoLaunch(enabled: boolean): void {
   if (isDev) return;
@@ -419,9 +452,16 @@ function rebuildTrayMenu(): void {
       click: () => openStudioWindow(undefined, 'guide'),
     },
     {
-      label: hasNewUpdate
-        ? `🆕 发现新版本 v${updateState.latestVersion}`
-        : `🔄 检查更新 (v${app.getVersion()})`,
+      label: '✨ 近期更新日志',
+      click: () => openStudioWindow(undefined, 'whatsnew'),
+    },
+    {
+      label:
+        updateState.stage === 'downloaded' && updateState.latestVersion
+          ? `🚀 新版本 v${updateState.latestVersion} 已下载（点击安装）`
+          : hasNewUpdate
+          ? `🆕 发现新版本 v${updateState.latestVersion}`
+          : `🔄 检查更新 (v${app.getVersion()})`,
       click: () => openStudioWindow(undefined, 'update'),
     },
     { type: 'separator' },
@@ -631,6 +671,9 @@ function setupIpc(): void {
       lastMouseIgnore = true;
     }
     broadcastState(state);
+    if (partial.autoDownloadUpdate === true) {
+      maybeAutoDownloadUpdate(updateService.getState());
+    }
     return state;
   });
 
@@ -664,9 +707,11 @@ function setupIpc(): void {
 
   // Update IPC handlers
   ipcMain.handle('update:get-state', () => updateService.getState());
-  ipcMain.handle('update:check', (_e, options?: { silent?: boolean }) =>
-    updateService.checkForUpdates(options)
-  );
+  ipcMain.handle('update:check', async (_e, options?: { silent?: boolean }) => {
+    const result = await updateService.checkForUpdates(options);
+    maybeAutoDownloadUpdate(result);
+    return result;
+  });
   ipcMain.handle('update:download', (_e, options?: { useMirror?: boolean }) =>
     updateService.downloadUpdate(options)
   );
@@ -680,6 +725,23 @@ function setupIpc(): void {
   ipcMain.handle('app:open-external', async (_e, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
       await shell.openExternal(url);
+    }
+  });
+  ipcMain.handle('system:notify', (_e, payload: { title?: string; body?: string }) => {
+    if (!Notification.isSupported()) return;
+    try {
+      const n = new Notification({
+        title: payload?.title || '万物桌宠 AnyPet 提醒',
+        body: payload?.body || '',
+        icon: createTrayIcon(),
+        silent: false,
+      });
+      n.on('click', () => {
+        stageWin?.webContents.send('stage:summon');
+      });
+      n.show();
+    } catch (err) {
+      console.warn('[AnyPet] System notification failed:', err);
     }
   });
 }
@@ -727,7 +789,9 @@ app.whenReady().then(() => {
 
   // Background silent update check 5s after startup
   setTimeout(() => {
-    void updateService.checkForUpdates({ silent: true });
+    void updateService.checkForUpdates({ silent: true }).then((res) => {
+      maybeAutoDownloadUpdate(res);
+    });
   }, 5000);
 
   screen.on('display-metrics-changed', applyStageBounds);

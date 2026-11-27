@@ -4,14 +4,25 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Globe,
+  HelpCircle,
   RefreshCw,
   Rocket,
+  Sparkles,
   X,
 } from 'lucide-react';
+import { GITHUB_RELEASES_URL, GITHUB_REPO_URL } from '../shared/changelog';
 import type { UpdateStatePayload } from '../shared/types';
+import StarBanner from './StarBanner';
 
 interface UpdateModalProps {
   updateState: UpdateStatePayload;
+  autoDownloadUpdate: boolean;
+  showStarBanner: boolean;
+  onToggleAutoDownload: (enabled: boolean) => void;
+  onStarClick: () => void;
+  onDismissStar: () => void;
+  onOpenWhatsNew: () => void;
   onClose: () => void;
 }
 
@@ -31,7 +42,16 @@ function formatEta(total?: number, transferred?: number, speed?: number): string
   return `剩余约 ${min} 分 ${rem} 秒`;
 }
 
-export default function UpdateModal({ updateState, onClose }: UpdateModalProps) {
+export default function UpdateModal({
+  updateState,
+  autoDownloadUpdate,
+  showStarBanner,
+  onToggleAutoDownload,
+  onStarClick,
+  onDismissStar,
+  onOpenWhatsNew,
+  onClose,
+}: UpdateModalProps) {
   const [useMirror, setUseMirror] = useState(Boolean(updateState.useMirror));
   const [silentInstall, setSilentInstall] = useState(true);
   const [devNotice, setDevNotice] = useState<string | null>(null);
@@ -110,18 +130,7 @@ export default function UpdateModal({ updateState, onClose }: UpdateModalProps) 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Download size={17} color="#ff844b" />
             <span style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
-              应用内检查更新
-            </span>
-            <span
-              style={{
-                fontSize: 11,
-                padding: '2px 7px',
-                borderRadius: 99,
-                background: 'rgba(255,255,255,0.08)',
-                color: '#cbd5e1',
-              }}
-            >
-              当前 v{updateState.currentVersion}
+              关于与检查更新
             </span>
           </div>
           <button
@@ -152,6 +161,227 @@ export default function UpdateModal({ updateState, onClose }: UpdateModalProps) 
             gap: 13,
           }}
         >
+          {/* App Identity & Quick Links Card */}
+          <div
+            style={{
+              padding: '13px 14px',
+              borderRadius: 12,
+              background: 'rgba(255,255,255,0.035)',
+              border: '1px solid rgba(255,255,255,0.09)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 11,
+                    background: 'linear-gradient(135deg, #ff844b, #ff5e62)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 20,
+                    boxShadow: '0 6px 14px rgba(255, 108, 75, 0.32)',
+                    flexShrink: 0,
+                  }}
+                >
+                  🐾
+                </div>
+                <div>
+                  <div style={{ fontSize: 14.5, fontWeight: 800, color: '#f8fafc' }}>
+                    万物桌宠 AnyPet
+                  </div>
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+                    版本 v{updateState.currentVersion}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  updateState.stage === 'checking' ||
+                  updateState.stage === 'downloading' ||
+                  updateState.stage === 'installing'
+                }
+                onClick={() => void window.anypet.checkForUpdates()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '7px 13px',
+                  borderRadius: 9,
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: 'rgba(255,255,255,0.05)',
+                  color: '#e2e8f0',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor:
+                    updateState.stage === 'checking' ||
+                    updateState.stage === 'downloading' ||
+                    updateState.stage === 'installing'
+                      ? 'not-allowed'
+                      : 'pointer',
+                  opacity:
+                    updateState.stage === 'checking' ||
+                    updateState.stage === 'downloading' ||
+                    updateState.stage === 'installing'
+                      ? 0.55
+                      : 1,
+                }}
+              >
+                <RefreshCw size={13} />
+                检查更新
+              </button>
+            </div>
+
+            {/* Auto-download updates toggle row */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                paddingTop: 10,
+                borderTop: '1px solid rgba(255,255,255,0.07)',
+              }}
+            >
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 12.5, color: '#e2e8f0', fontWeight: 500 }}>
+                  自动下载更新
+                </span>
+                <span
+                  title="开启后检测到新版本将在后台静默下载安装包（支持自动切换加速镜像），下载完成后发送系统通知提醒你一键安装"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    color: '#94a3b8',
+                    cursor: 'help',
+                  }}
+                >
+                  <HelpCircle size={13} />
+                </span>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoDownloadUpdate}
+                aria-label="自动下载更新"
+                onClick={() => onToggleAutoDownload(!autoDownloadUpdate)}
+                style={{
+                  position: 'relative',
+                  width: 38,
+                  height: 21,
+                  borderRadius: 99,
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  background: autoDownloadUpdate
+                    ? 'linear-gradient(135deg, #ff844b, #ff5e62)'
+                    : 'rgba(255,255,255,0.18)',
+                  transition: 'background 0.18s ease',
+                  flexShrink: 0,
+                }}
+              >
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 2.5,
+                    left: autoDownloadUpdate ? 19.5 : 2.5,
+                    width: 16,
+                    height: 16,
+                    borderRadius: '50%',
+                    background: '#fff',
+                    boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
+                    transition: 'left 0.18s ease',
+                  }}
+                />
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                paddingTop: 10,
+                borderTop: '1px solid rgba(255,255,255,0.07)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => void window.anypet.openExternalUrl(GITHUB_REPO_URL)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '6px 11px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  background: 'rgba(255,255,255,0.04)',
+                  color: '#cbd5e1',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <Globe size={13} />
+                官方网站
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.anypet.openExternalUrl(GITHUB_RELEASES_URL)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '6px 11px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  background: 'rgba(255,255,255,0.04)',
+                  color: '#cbd5e1',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <ExternalLink size={13} />
+                更新日志
+              </button>
+              <button
+                type="button"
+                onClick={onOpenWhatsNew}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '6px 11px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255, 132, 75, 0.3)',
+                  background: 'rgba(255, 132, 75, 0.1)',
+                  color: '#ffd3bd',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Sparkles size={13} />
+                近期更新
+              </button>
+            </div>
+          </div>
           {updateState.stage === 'checking' && (
             <div
               style={{
@@ -438,6 +668,11 @@ export default function UpdateModal({ updateState, onClose }: UpdateModalProps) 
             </label>
           )}
         </div>
+
+        {/* Dismissible Star banner */}
+        {showStarBanner && (
+          <StarBanner onStar={onStarClick} onDismiss={onDismissStar} />
+        )}
 
         {/* Footer */}
         <div

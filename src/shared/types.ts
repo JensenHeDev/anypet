@@ -142,6 +142,12 @@ export interface GlobalSettings {
   bubblesEnabled?: boolean;
   /** Custom daily and interval reminder rules */
   reminders?: PetReminderRule[];
+  /** Last app version whose post-update "What's New" dialog has been acknowledged */
+  lastSeenVersion?: string;
+  /** Whether the user has dismissed or clicked the GitHub Star prompt banner */
+  starPromptDismissed?: boolean;
+  /** Automatically download new update installers in the background when available */
+  autoDownloadUpdate?: boolean;
 }
 
 export interface AppStatePayload {
@@ -156,7 +162,7 @@ export interface AutoImportPayload {
   autoDeploy: boolean;
 }
 
-export type StudioModalTarget = 'update' | 'guide' | 'reminders';
+export type StudioModalTarget = 'update' | 'guide' | 'reminders' | 'whatsnew';
 
 export interface AnyPetBridge {
   getState: () => Promise<AppStatePayload>;
@@ -191,6 +197,7 @@ export interface AnyPetBridge {
     silent?: boolean;
   }) => Promise<{ ok: boolean; error?: string; devRevealed?: boolean }>;
   openExternalUrl: (url: string) => Promise<void>;
+  showSystemNotification: (payload: { title: string; body: string }) => Promise<void>;
 }
 
 declare global {

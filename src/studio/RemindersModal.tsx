@@ -214,7 +214,7 @@ export default function RemindersModal({
             }}
           >
             <div style={{ fontSize: 12.5, color: '#94a3b8' }}>
-              到点时桌面桌宠会跳出来冒暖色气泡提醒你（一键收纳时不会强行打扰）
+              到点时桌宠会准点冒暖色气泡并发送系统通知提醒你（一键收纳时不会强行打扰）
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button

@@ -103,6 +103,8 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   autoLaunch: false,
   bubblesEnabled: true,
   reminders: DEFAULT_REMINDERS.map((r) => ({ ...r })),
+  starPromptDismissed: false,
+  autoDownloadUpdate: false,
 };
 
 export class PetStore {
@@ -272,7 +274,10 @@ export class PetStore {
     if (!fs.existsSync(this.stateFile)) {
       const initial: AppStatePayload = {
         pets: createStarterPets(),
-        settings: { ...DEFAULT_SETTINGS },
+        settings: {
+          ...DEFAULT_SETTINGS,
+          lastSeenVersion: app.getVersion(),
+        },
       };
       this.persistState(initial);
       this.state = initial;
@@ -364,6 +369,13 @@ export class PetStore {
           reminders: Array.isArray(raw.settings?.reminders)
             ? raw.settings!.reminders
             : DEFAULT_REMINDERS.map((r) => ({ ...r })),
+          lastSeenVersion:
+            typeof raw.settings?.lastSeenVersion === 'string' &&
+            raw.settings.lastSeenVersion.trim()
+              ? raw.settings.lastSeenVersion.trim()
+              : undefined,
+          starPromptDismissed: raw.settings?.starPromptDismissed ?? false,
+          autoDownloadUpdate: raw.settings?.autoDownloadUpdate ?? false,
         },
       };
       if (needsPersist) {
@@ -374,7 +386,10 @@ export class PetStore {
     } catch {
       const fallback: AppStatePayload = {
         pets: createStarterPets(),
-        settings: { ...DEFAULT_SETTINGS },
+        settings: {
+          ...DEFAULT_SETTINGS,
+          lastSeenVersion: app.getVersion(),
+        },
       };
       this.persistState(fallback);
       this.state = fallback;

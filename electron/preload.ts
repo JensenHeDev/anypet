@@ -90,4 +90,6 @@ contextBridge.exposeInMainWorld('anypet', {
   }): Promise<{ ok: boolean; error?: string; devRevealed?: boolean }> =>
     ipcRenderer.invoke('update:install', options),
   openExternalUrl: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
+  showSystemNotification: (payload: { title: string; body: string }): Promise<void> =>
+    ipcRenderer.invoke('system:notify', payload),
 });

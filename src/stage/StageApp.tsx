@@ -104,6 +104,8 @@ export default function StageApp() {
   const bubbleCooldownRef = useRef<Map<string, number>>(new Map());
   const prevPetStateRef = useRef<Map<string, PetBehaviorState>>(new Map());
   const triggeredDailyKeysRef = useRef<Set<string>>(new Set());
+  const ruleSigRef = useRef<Map<string, string>>(new Map());
+  const checkRemindersRef = useRef<(() => void) | null>(null);
   const intervalTrackerRef = useRef<Map<string, { lastAt: number; intervalMinutes: number }>>(
     new Map()
   );
@@ -129,13 +131,22 @@ export default function StageApp() {
 
     const tone = options?.tone ?? 'normal';
     const now = Date.now();
+    // Never let spontaneous normal bubbles overwrite an active reminder bubble on the same pet
+    if (
+      tone === 'normal' &&
+      bubblesRef.current.some(
+        (b) => b.petId === petId && b.tone === 'reminder' && b.expiresAt > now
+      )
+    ) {
+      return;
+    }
     if (!options?.bypassCooldown && tone === 'normal') {
       const lastAt = bubbleCooldownRef.current.get(petId) ?? 0;
       if (now - lastAt < 2600) return;
       bubbleCooldownRef.current.set(petId, now);
     }
 
-    const durationMs = options?.durationMs ?? (tone === 'reminder' ? 8500 : 2500);
+    const durationMs = options?.durationMs ?? (tone === 'reminder' ? 12000 : 2500);
     const id = `bubble-${petId}-${now}-${Math.random().toString(36).slice(2, 5)}`;
 
     if (options?.hopAndChime) {
@@ -162,7 +173,7 @@ export default function StageApp() {
     if (!target) return;
     const tone = payload.tone ?? 'reminder';
     showBubbleForPet(target.profile.id, payload.text, {
-      durationMs: payload.durationMs ?? (tone === 'reminder' ? 8500 : 3000),
+      durationMs: payload.durationMs ?? (tone === 'reminder' ? 12000 : 3000),
       tone,
       bypassCooldown: true,
       hopAndChime: tone === 'reminder',
@@ -217,6 +228,9 @@ export default function StageApp() {
         );
       }
     });
+
+    // Re-evaluate reminder rules immediately when settings or active pets change
+    checkRemindersRef.current?.();
   };
 
   useEffect(() => {
@@ -255,10 +269,19 @@ export default function StageApp() {
     };
   }, []);
 
-  // Custom daily & interval reminder scheduler (runs continuously while stage is alive)
+  // Custom daily & interval reminder scheduler (1s precision + immediate check on settings save)
   useEffect(() => {
+    const fireReminder = (message: string) => {
+      triggerStageBubble({ text: message, tone: 'reminder', durationMs: 12000 });
+      void window.anypet.showSystemNotification({
+        title: '万物桌宠 AnyPet 提醒',
+        body: message,
+      });
+    };
+
     const checkReminders = () => {
       const reminders = stateRef.current.settings.reminders ?? [];
+      const allRuleIds = new Set<string>();
       const activeIds = new Set<string>();
       const now = new Date();
       const nowMs = now.getTime();
@@ -275,12 +298,29 @@ export default function StageApp() {
       const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
 
       for (const rule of reminders) {
+        allRuleIds.add(rule.id);
+        const sig = `${rule.enabled}|${rule.kind}|${rule.time ?? ''}|${Boolean(rule.weekdaysOnly)}|${
+          rule.intervalMinutes ?? ''
+        }|${rule.message.trim()}`;
+        const prevSig = ruleSigRef.current.get(rule.id);
+        if (prevSig !== undefined && prevSig !== sig) {
+          // Rule was edited or toggled: allow it to trigger cleanly for its newly saved target minute
+          for (const key of Array.from(triggeredDailyKeysRef.current)) {
+            if (key.startsWith(`${rule.id}:`)) {
+              triggeredDailyKeysRef.current.delete(key);
+            }
+          }
+        }
+        ruleSigRef.current.set(rule.id, sig);
+
         if (!rule.enabled || !rule.message.trim()) continue;
         activeIds.add(rule.id);
 
         if (rule.kind === 'daily') {
           if (!rule.time || rule.time !== hhmm) continue;
           if (rule.weekdaysOnly && !isWeekday) continue;
+          // Do not disturb or consume fireKey while all pets are stowed away
+          if (!hasActivePets) continue;
           const fireKey = `${rule.id}:${dateKey}:${hhmm}`;
           if (triggeredDailyKeysRef.current.has(fireKey)) continue;
           triggeredDailyKeysRef.current.add(fireKey);
@@ -288,9 +328,7 @@ export default function StageApp() {
             const oldest = triggeredDailyKeysRef.current.values().next().value;
             if (oldest) triggeredDailyKeysRef.current.delete(oldest);
           }
-          if (hasActivePets) {
-            triggerStageBubble({ text: rule.message, tone: 'reminder', durationMs: 8500 });
-          }
+          fireReminder(rule.message);
         } else if (rule.kind === 'interval') {
           const mins = Math.max(1, Math.min(480, Math.round(rule.intervalMinutes ?? 45)));
           const prev = intervalTrackerRef.current.get(rule.id);
@@ -301,7 +339,7 @@ export default function StageApp() {
           if (nowMs - prev.lastAt >= mins * 60_000) {
             prev.lastAt = nowMs;
             if (hasActivePets) {
-              triggerStageBubble({ text: rule.message, tone: 'reminder', durationMs: 8500 });
+              fireReminder(rule.message);
             }
           }
         }
@@ -313,10 +351,20 @@ export default function StageApp() {
           intervalTrackerRef.current.delete(id);
         }
       }
+      for (const id of ruleSigRef.current.keys()) {
+        if (!allRuleIds.has(id)) {
+          ruleSigRef.current.delete(id);
+        }
+      }
     };
 
-    const timer = window.setInterval(checkReminders, 10_000);
-    return () => window.clearInterval(timer);
+    checkRemindersRef.current = checkReminders;
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 1_000);
+    return () => {
+      checkRemindersRef.current = null;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {

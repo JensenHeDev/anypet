@@ -5,6 +5,12 @@
 <h1>万物桌宠 AnyPet</h1>
 
 <p>
+  <strong>简体中文</strong>
+  &nbsp;|&nbsp;
+  <a href="./README.en.md">English</a>
+</p>
+
+<p>
   <a href="https://github.com/JensenHeDev/anypet/releases/latest">
     <img src="https://img.shields.io/github/v/release/JensenHeDev/anypet?style=for-the-badge&color=00c8ff&label=Latest" alt="Latest Release" />
   </a>

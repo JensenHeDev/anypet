@@ -1,5 +1,6 @@
 export type EyeStyle = 'cute' | 'googly' | 'sleepy';
 export type Liveliness = 'calm' | 'normal' | 'hyper';
+export type MovementMode = 'roam' | 'ground';
 export type CartoonStyleId =
   | 'local_comic'
   | 'chibi_sticker'
@@ -63,6 +64,7 @@ export interface GlobalSettings {
   soundEnabled: boolean;
   groundOffset: number;
   petInteractionsEnabled?: boolean;
+  movementMode?: MovementMode;
   aiCartoon?: AiCartoonSettings;
 }
 

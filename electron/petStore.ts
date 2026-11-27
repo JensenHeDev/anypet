@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   soundEnabled: true,
   groundOffset: 0,
   petInteractionsEnabled: true,
+  movementMode: 'roam',
   aiCartoon: { ...DEFAULT_AI_CARTOON },
 };
 

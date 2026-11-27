@@ -1,4 +1,4 @@
-import type { Liveliness, PetProfile } from '../shared/types';
+import type { Liveliness, MovementMode, PetProfile } from '../shared/types';
 import type { PetBehaviorState, PetRenderPose } from './JellyRenderer';
 import { ParticleSystem } from './ParticleSystem';
 import { soundEffects } from './soundEffects';
@@ -38,6 +38,14 @@ export class PetEntity {
 
   private stageWidth: number;
   private groundY: number;
+  private movementMode: MovementMode = 'ground';
+
+  // 2D free-roam state
+  private roamTarget: { x: number; y: number; isInteraction?: boolean } | null = null;
+  private roamAngle = 0;
+  private roamCurveBias = 0;
+  private hopLift = 0;
+  private hopLiftVel = 0;
 
   private scaleYSpring = new Spring1D(1);
   private bendXSpring = new Spring1D(0);
@@ -83,13 +91,29 @@ export class PetEntity {
     stageWidth: number,
     groundY: number,
     initialX?: number,
-    dropFromAir = false
+    dropFromAir = false,
+    movementMode: MovementMode = 'ground'
   ) {
     this.profile = profile;
     this.stageWidth = stageWidth;
     this.groundY = groundY;
+    this.movementMode = movementMode;
     this.x = initialX ?? Math.max(120, Math.min(stageWidth - 120, stageWidth * (0.25 + Math.random() * 0.5)));
-    if (dropFromAir) {
+    if (movementMode === 'roam') {
+      const minY = Math.min(Math.max(160, groundY * 0.25), Math.max(160, groundY - 40));
+      const maxY = Math.max(minY + 20, groundY - 40);
+      this.y = minY + Math.random() * Math.max(1, (maxY - minY) * 0.72);
+      if (dropFromAir) {
+        this.hopLift = 115;
+        this.hopLiftVel = 0;
+        this.state = 'falling';
+        this.vx = (Math.random() - 0.5) * 90;
+        this.vy = (Math.random() - 0.5) * 50;
+        this.scaleYSpring.value = 1.15;
+      } else {
+        this.state = 'idle';
+      }
+    } else if (dropFromAir) {
       this.y = Math.max(80, groundY - 260);
       this.state = 'falling';
       this.vy = 0;
@@ -98,7 +122,29 @@ export class PetEntity {
       this.y = groundY;
       this.state = 'idle';
     }
-    this.stateTimer = 1.5 + Math.random() * 2.5;
+    this.stateTimer = 1.2 + Math.random() * 2.2;
+  }
+
+  public setMovementMode(mode: MovementMode): void {
+    if (mode === this.movementMode) return;
+    this.movementMode = mode;
+    this.roamTarget = null;
+    if (mode === 'ground') {
+      this.y = Math.max(60, Math.min(this.groundY, this.y - this.hopLift));
+      this.hopLift = 0;
+      this.hopLiftVel = 0;
+      if (this.state !== 'dragged' && this.y < this.groundY - 4) {
+        this.state = 'falling';
+        this.vy = 0;
+      }
+    } else {
+      this.hopLift = 0;
+      this.hopLiftVel = 0;
+      this.y = Math.max(120, Math.min(this.groundY - 12, this.y));
+      if (this.state === 'idle' || this.state === 'walk') {
+        this.stateTimer = Math.min(this.stateTimer, 1.2);
+      }
+    }
   }
 
   public updateStageBounds(stageWidth: number, groundY: number): void {
@@ -106,6 +152,11 @@ export class PetEntity {
     this.stageWidth = stageWidth;
     this.groundY = groundY;
     this.x = Math.max(60, Math.min(stageWidth - 60, this.x));
+    if (this.movementMode === 'roam') {
+      const minY = Math.min(130, Math.max(80, groundY - 20));
+      this.y = Math.max(minY, Math.min(Math.max(minY, groundY - 12), this.y));
+      return;
+    }
     if (wasGrounded) {
       this.y = groundY;
     } else if (this.y > groundY) {
@@ -114,10 +165,21 @@ export class PetEntity {
   }
 
   public triggerSpawnDrop(stageWidth: number): void {
-    this.x = Math.max(120, Math.min(stageWidth - 120, stageWidth * (0.35 + Math.random() * 0.3)));
-    this.y = Math.max(80, this.groundY - 300);
-    this.vx = (Math.random() - 0.5) * 160;
-    this.vy = -80;
+    this.x = Math.max(120, Math.min(stageWidth - 120, stageWidth * (0.3 + Math.random() * 0.4)));
+    this.roamTarget = null;
+    if (this.movementMode === 'roam') {
+      const minY = Math.min(180, Math.max(120, this.groundY * 0.3));
+      const maxY = Math.max(minY + 20, this.groundY * 0.72);
+      this.y = minY + Math.random() * (maxY - minY);
+      this.hopLift = 140;
+      this.hopLiftVel = 40;
+      this.vx = (Math.random() - 0.5) * 140;
+      this.vy = (Math.random() - 0.5) * 80;
+    } else {
+      this.y = Math.max(80, this.groundY - 300);
+      this.vx = (Math.random() - 0.5) * 160;
+      this.vy = -80;
+    }
     this.state = 'falling';
     this.idleNoInteractTimer = 0;
     soundEffects.playSpawn();
@@ -127,7 +189,14 @@ export class PetEntity {
     const spread = Math.min(130, this.stageWidth / Math.max(2, total + 1));
     const offset = (index - (total - 1) / 2) * spread;
     this.x = Math.max(80, Math.min(this.stageWidth - 80, this.stageWidth * 0.5 + offset));
-    this.y = Math.max(80, this.groundY - 220);
+    this.roamTarget = null;
+    if (this.movementMode === 'roam') {
+      this.y = Math.max(150, Math.min(this.groundY - 30, this.groundY * 0.54));
+      this.hopLift = 105;
+      this.hopLiftVel = 0;
+    } else {
+      this.y = Math.max(80, this.groundY - 220);
+    }
     this.vx = 0;
     this.vy = 0;
     this.state = 'falling';
@@ -136,6 +205,12 @@ export class PetEntity {
 
   public startDrag(cursorX: number, cursorY: number): void {
     this.lookTarget = null;
+    this.roamTarget = null;
+    if (this.hopLift > 0) {
+      this.y -= this.hopLift;
+      this.hopLift = 0;
+      this.hopLiftVel = 0;
+    }
     this.state = 'dragged';
     this.dragOffsetX = this.x - cursorX;
     this.dragOffsetY = this.y - cursorY;
@@ -155,7 +230,8 @@ export class PetEntity {
     const prevX = this.x;
     const prevY = this.y;
     const targetX = Math.max(40, Math.min(this.stageWidth - 40, cursorX + this.dragOffsetX));
-    const targetY = Math.max(60, Math.min(this.groundY + 12, cursorY + this.dragOffsetY));
+    const maxY = this.movementMode === 'roam' ? this.groundY - 8 : this.groundY + 12;
+    const targetY = Math.max(70, Math.min(maxY, cursorY + this.dragOffsetY));
 
     this.x = targetX;
     this.y = targetY;
@@ -179,6 +255,41 @@ export class PetEntity {
 
   public endDrag(particles: ParticleSystem): void {
     if (this.state !== 'dragged') return;
+
+    if (this.movementMode === 'roam') {
+      const throwSpeed = Math.hypot(this.dragVelX, this.dragVelY);
+      if (this.shakeScore >= 5) {
+        this.state = throwSpeed > 130 ? 'falling' : 'dizzy';
+        this.stateTimer = 2.6;
+        this.dizzyPhase = 0;
+        this.vx = this.dragVelX * 0.48;
+        this.vy = this.dragVelY * 0.48;
+        this.hopLift = throwSpeed > 130 ? 12 : 0;
+        this.hopLiftVel = throwSpeed > 130 ? 60 : 0;
+        return;
+      }
+
+      if (throwSpeed > 120) {
+        this.state = 'falling';
+        this.vx = this.dragVelX * 0.68;
+        this.vy = this.dragVelY * 0.68;
+        this.hopLift = 16;
+        this.hopLiftVel = 85;
+      } else {
+        this.vx = 0;
+        this.vy = 0;
+        this.hopLift = 0;
+        this.hopLiftVel = 0;
+        this.state = 'idle';
+        this.stateTimer = 1.4 + Math.random() * 1.4;
+        this.scaleYSpring.value = 0.82;
+        this.scaleYSpring.velocity = 2.6;
+        particles.emitDust(this.x, this.y, 4);
+        soundEffects.playBounce(0.65);
+      }
+      return;
+    }
+
     if (this.shakeScore >= 5) {
       this.state = 'dizzy';
       this.stateTimer = 2.6;
@@ -208,14 +319,21 @@ export class PetEntity {
 
   public poke(particles: ParticleSystem): void {
     this.lookTarget = null;
+    this.roamTarget = null;
     this.idleNoInteractTimer = 0;
     this.state = 'poked';
     this.stateTimer = 0.55;
     this.scaleYSpring.value = 0.74;
     this.scaleYSpring.velocity = 4.2;
     this.bendXSpring.velocity = (Math.random() > 0.5 ? 1 : -1) * 260;
-    this.vy = -210;
-    particles.emitPoke(this.x, this.y - 95 * this.profile.scale);
+    if (this.movementMode === 'roam') {
+      this.vx = 0;
+      this.vy = 0;
+      this.hopLiftVel = 240;
+    } else {
+      this.vy = -210;
+    }
+    particles.emitPoke(this.x, this.y - this.hopLift - 95 * this.profile.scale);
     soundEffects.playPoke();
   }
 
@@ -228,9 +346,15 @@ export class PetEntity {
     this.lookTarget = target;
   }
 
-  public steerWalkToward(targetX: number, duration = 2.5): void {
+  public steerWalkToward(targetX: number, duration = 2.5, targetY?: number): void {
     this.idleNoInteractTimer = 0;
     this.facing = targetX >= this.x ? 1 : -1;
+    if (this.movementMode === 'roam') {
+      const ty = targetY ?? this.y;
+      this.roamTarget = { x: targetX, y: ty, isInteraction: true };
+      this.roamAngle = Math.atan2(ty - this.y, targetX - this.x);
+      this.roamCurveBias = 0;
+    }
     if (this.state !== 'walk') {
       this.state = 'walk';
       this.hopPhase = 0;
@@ -240,38 +364,65 @@ export class PetEntity {
 
   public startAttackWindup(targetX: number, particles: ParticleSystem, petHeight: number): void {
     this.idleNoInteractTimer = 0;
+    this.roamTarget = null;
     this.facing = targetX >= this.x ? 1 : -1;
     this.state = 'attack_windup';
     this.stateTimer = 0.48;
     this.vx = 0;
     this.vy = 0;
-    this.y = this.groundY;
+    this.hopLift = 0;
+    this.hopLiftVel = 0;
+    if (this.movementMode === 'ground') {
+      this.y = this.groundY;
+    }
     this.scaleYSpring.value = 0.76;
     this.scaleYSpring.velocity = -1.6;
     this.bendXSpring.velocity = -this.facing * 240;
     particles.emitAnger(this.x + this.facing * 12, this.y - petHeight * 0.96);
   }
 
-  public startAttackDash(dir: 1 | -1, speed: number, particles: ParticleSystem): void {
+  public startAttackDash(
+    dir: 1 | -1,
+    speed: number,
+    particles: ParticleSystem,
+    dyRatio = 0
+  ): void {
     this.idleNoInteractTimer = 0;
+    this.roamTarget = null;
     this.facing = dir;
     this.state = 'attack_dash';
     this.stateTimer = 0.72;
-    this.vx = dir * speed;
-    this.vy = -170;
+    if (this.movementMode === 'roam') {
+      const len = Math.hypot(dir, dyRatio) || 1;
+      this.vx = (dir / len) * speed;
+      this.vy = (dyRatio / len) * speed;
+      this.hopLift = 0;
+      this.hopLiftVel = 180;
+    } else {
+      this.vx = dir * speed;
+      this.vy = -170;
+    }
     this.dashDustTimer = 0;
     this.scaleYSpring.value = 1.18;
     this.scaleYSpring.velocity = 2.4;
     this.bendXSpring.velocity = dir * 320;
-    particles.emitDust(this.x, this.groundY, 5);
+    particles.emitDust(this.x, this.movementMode === 'roam' ? this.y : this.groundY, 5);
     soundEffects.playDash();
   }
 
-  public finishAttackBounce(backDir: 1 | -1): void {
+  public finishAttackBounce(backDir: 1 | -1, backDyRatio = 0): void {
     this.lookTarget = null;
+    this.roamTarget = null;
     this.state = 'falling';
-    this.vx = backDir * 145;
-    this.vy = -210;
+    if (this.movementMode === 'roam') {
+      this.vx = backDir * 190;
+      this.vy = backDyRatio * 150;
+      this.hopLift = 8;
+      this.hopLiftVel = 210;
+    } else {
+      this.vx = backDir * 145;
+      this.vy = -210;
+    }
     this.scaleYSpring.value = 0.82;
     this.scaleYSpring.velocity = 3.2;
     this.bendXSpring.velocity = backDir * 240;
@@ -282,22 +433,33 @@ export class PetEntity {
     fromDir: 1 | -1,
     power: number,
     particles: ParticleSystem,
-    petHeight: number
+    petHeight: number,
+    knockDyRatio = 0
   ): void {
     this.lookTarget = null;
+    this.roamTarget = null;
     this.idleNoInteractTimer = 0;
     this.facing = (fromDir === 1 ? -1 : 1) as 1 | -1;
     this.state = 'knocked';
     this.stateTimer = 0;
-    this.vx = fromDir * (320 + power * 180);
-    this.vy = -(360 + power * 150);
+    if (this.movementMode === 'roam') {
+      const speed = 380 + power * 190;
+      const len = Math.hypot(fromDir, knockDyRatio) || 1;
+      this.vx = (fromDir / len) * speed;
+      this.vy = (knockDyRatio / len) * speed;
+      this.hopLift = 8;
+      this.hopLiftVel = 320 + power * 120;
+    } else {
+      this.vx = fromDir * (320 + power * 180);
+      this.vy = -(360 + power * 150);
+    }
     this.scaleYSpring.value = 0.68;
     this.scaleYSpring.velocity = 4.6;
     this.bendXSpring.velocity = fromDir * 420;
     this.tiltSpring.velocity = fromDir * 5.2;
     this.interactionCooldown = 2.6;
-    particles.emitImpact(this.x - fromDir * 16, this.y - petHeight * 0.55);
-    particles.emitDust(this.x, this.groundY, 6);
+    particles.emitImpact(this.x - fromDir * 16, this.y - this.hopLift - petHeight * 0.55);
+    particles.emitDust(this.x, this.movementMode === 'roam' ? this.y : this.groundY, 6);
     soundEffects.playBonk();
   }
 
@@ -308,12 +470,17 @@ export class PetEntity {
     petHeight: number
   ): void {
     this.idleNoInteractTimer = 0;
+    this.roamTarget = null;
     this.facing = faceDir;
     this.state = 'nuzzle';
     this.stateTimer = duration;
     this.vx = 0;
     this.vy = 0;
-    this.y = this.groundY;
+    this.hopLift = 0;
+    this.hopLiftVel = 0;
+    if (this.movementMode === 'ground') {
+      this.y = this.groundY;
+    }
     this.nuzzleHeartTimer = 0.15;
     this.interactionCooldown = 4.5;
     particles.emitHeart(this.x, this.y - petHeight * 0.92);
@@ -322,22 +489,31 @@ export class PetEntity {
 
   public startle(fromDir: 1 | -1, particles: ParticleSystem, petHeight: number): void {
     this.lookTarget = null;
+    this.roamTarget = null;
     this.idleNoInteractTimer = 0;
     this.facing = (fromDir === 1 ? -1 : 1) as 1 | -1;
     this.state = 'poked';
     this.stateTimer = 0.62;
     this.vx = 0;
-    this.vy = -255;
+    if (this.movementMode === 'roam') {
+      this.vy = 0;
+      this.hopLiftVel = 265;
+    } else {
+      this.vy = -255;
+    }
     this.scaleYSpring.value = 0.72;
     this.scaleYSpring.velocity = 4.8;
     this.bendXSpring.velocity = fromDir * 260;
     this.interactionCooldown = 3.0;
-    particles.emitShock(this.x, this.y - petHeight * 1.02);
+    particles.emitShock(this.x, this.y - this.hopLift - petHeight * 1.02);
     soundEffects.playPoke();
   }
 
   public cancelInteraction(): void {
     this.lookTarget = null;
+    if (this.roamTarget?.isInteraction) {
+      this.roamTarget = null;
+    }
     if (
       this.state === 'attack_windup' ||
       this.state === 'attack_dash' ||
@@ -346,14 +522,18 @@ export class PetEntity {
       this.state = 'idle';
       this.vx = 0;
       this.vy = 0;
-      this.y = this.groundY;
+      this.hopLift = 0;
+      this.hopLiftVel = 0;
+      if (this.movementMode === 'ground') {
+        this.y = this.groundY;
+      }
       this.stateTimer = 1.4 + Math.random() * 1.5;
     }
   }
 
   public notifyHoverMove(cursorX: number, cursorY: number, petHeight: number, particles: ParticleSystem): void {
     if (this.state === 'dragged' || this.state === 'falling') return;
-    const isUpperHalf = cursorY <= this.y - petHeight * 0.42;
+    const isUpperHalf = cursorY <= this.y - this.hopLift - petHeight * 0.42;
     if (!isUpperHalf) {
       this.strokeDistance = 0;
       this.strokeReversals = 0;
@@ -385,6 +565,32 @@ export class PetEntity {
     }
   }
 
+  private pickRandomRoamTarget(
+    margin: number,
+    minY: number,
+    maxY: number
+  ): { x: number; y: number } {
+    const minX = margin;
+    const maxX = Math.max(minX + 40, this.stageWidth - margin);
+    const maxDist = Math.min(580, Math.max(260, Math.hypot(maxX - minX, maxY - minY) * 0.45));
+    const minDist = Math.min(180, maxDist * 0.45);
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = minDist + Math.random() * (maxDist - minDist);
+      const tx = Math.max(minX, Math.min(maxX, this.x + Math.cos(angle) * dist));
+      const ty = Math.max(minY, Math.min(maxY, this.y + Math.sin(angle) * dist));
+      if (Math.hypot(tx - this.x, ty - this.y) >= 110) {
+        return { x: tx, y: ty };
+      }
+    }
+
+    return {
+      x: minX + Math.random() * (maxX - minX),
+      y: minY + Math.random() * Math.max(1, maxY - minY),
+    };
+  }
+
   public update(
     dt: number,
     cursorX: number,
@@ -408,7 +614,7 @@ export class PetEntity {
     }
 
     // Eye tracking toward interaction partner or cursor
-    const headY = this.y - petHeight * 0.65;
+    const headY = this.y - this.hopLift - petHeight * 0.65;
     const lookX = this.lookTarget ? this.lookTarget.x : cursorX;
     const lookY = this.lookTarget ? this.lookTarget.y : cursorY;
     const dxEye = lookX - this.x;
@@ -430,6 +636,8 @@ export class PetEntity {
     let damping = 12;
 
     const margin = Math.max(48, petWidth * 0.45);
+    const roamMinY = Math.min(Math.max(petHeight + 24, 110), Math.max(110, this.groundY - 24));
+    const roamMaxY = Math.max(roamMinY + 20, this.groundY - 10);
 
     switch (this.state) {
       case 'dragged': {
@@ -442,6 +650,76 @@ export class PetEntity {
       }
 
       case 'falling': {
+        if (this.movementMode === 'roam') {
+          const drag = Math.exp(-3.4 * dt);
+          this.vx *= drag;
+          this.vy *= drag;
+          this.x += this.vx * dt;
+          this.y += this.vy * dt;
+
+          let hitWall = false;
+          if (this.x < margin) {
+            this.x = margin;
+            this.vx = Math.abs(this.vx) * 0.62;
+            this.facing = 1;
+            hitWall = true;
+          } else if (this.x > this.stageWidth - margin) {
+            this.x = this.stageWidth - margin;
+            this.vx = -Math.abs(this.vx) * 0.62;
+            this.facing = -1;
+            hitWall = true;
+          }
+          if (this.y < roamMinY) {
+            this.y = roamMinY;
+            this.vy = Math.abs(this.vy) * 0.62;
+            hitWall = true;
+          } else if (this.y > roamMaxY) {
+            this.y = roamMaxY;
+            this.vy = -Math.abs(this.vy) * 0.62;
+            hitWall = true;
+          }
+          if (hitWall && Math.hypot(this.vx, this.vy) > 90) {
+            soundEffects.playBounce(0.6);
+          }
+
+          if (this.hopLift > 0 || this.hopLiftVel !== 0) {
+            this.hopLiftVel -= 1450 * dt;
+            this.hopLift += this.hopLiftVel * dt;
+            if (this.hopLift <= 0) {
+              this.hopLift = 0;
+              const impact = Math.abs(this.hopLiftVel);
+              if (impact > 180) {
+                this.hopLiftVel = impact * 0.34;
+                this.scaleYSpring.value = 0.82;
+                this.scaleYSpring.velocity = 2.8;
+                particles.emitDust(this.x, this.y, 4);
+                soundEffects.playBounce(Math.min(1.2, impact / 480));
+              } else {
+                this.hopLiftVel = 0;
+                this.scaleYSpring.value = 0.86;
+                this.scaleYSpring.velocity = 2.4;
+                particles.emitDust(this.x, this.y, 3);
+                soundEffects.playBounce(0.55);
+              }
+            }
+          }
+
+          const speed = Math.hypot(this.vx, this.vy);
+          targetScaleY = 1 + Math.min(0.14, (speed + Math.abs(this.hopLiftVel)) / 1800);
+          targetBendX = Math.max(-30, Math.min(30, -this.vx * 0.028));
+          targetTilt = Math.max(-0.2, Math.min(0.2, this.vx * 0.00022));
+
+          if (speed < 32 && this.hopLift <= 0.5 && Math.abs(this.hopLiftVel) < 10) {
+            this.vx = 0;
+            this.vy = 0;
+            this.hopLift = 0;
+            this.hopLiftVel = 0;
+            this.state = this.shakeScore >= 4 ? 'dizzy' : 'idle';
+            this.stateTimer = this.state === 'dizzy' ? 2.2 : 1.2 + Math.random() * 1.8;
+          }
+          break;
+        }
+
         this.vy += 1850 * dt;
         this.x += this.vx * dt;
         this.y += this.vy * dt;
@@ -486,6 +764,21 @@ export class PetEntity {
       }
 
       case 'poked': {
+        if (this.movementMode === 'roam') {
+          this.hopLiftVel -= 1550 * dt;
+          this.hopLift += this.hopLiftVel * dt;
+          if (this.hopLift <= 0) {
+            this.hopLift = 0;
+            this.hopLiftVel = 0;
+          }
+          this.stateTimer -= dt;
+          if (this.stateTimer <= 0 && this.hopLift <= 0) {
+            this.state = 'idle';
+            this.stateTimer = 1.4 + Math.random() * 1.8;
+          }
+          break;
+        }
+
         this.vy += 1550 * dt;
         this.y += this.vy * dt;
         if (this.y >= this.groundY) {
@@ -548,6 +841,46 @@ export class PetEntity {
 
       case 'attack_dash': {
         this.stateTimer -= dt;
+        if (this.movementMode === 'roam') {
+          this.x += this.vx * dt;
+          this.y += this.vy * dt;
+          this.hopLiftVel -= 1100 * dt;
+          this.hopLift = Math.max(0, this.hopLift + this.hopLiftVel * dt);
+          if (this.hopLift === 0) this.hopLiftVel = 0;
+
+          if (this.x < margin || this.x > this.stageWidth - margin || this.y < roamMinY || this.y > roamMaxY) {
+            this.x = Math.max(margin, Math.min(this.stageWidth - margin, this.x));
+            this.y = Math.max(roamMinY, Math.min(roamMaxY, this.y));
+            this.vx = 0;
+            this.vy = 0;
+            this.stateTimer = 0;
+          }
+
+          this.dashDustTimer -= dt;
+          if (this.dashDustTimer <= 0) {
+            particles.emitDust(this.x - this.facing * 14, this.y, 2);
+            this.dashDustTimer = 0.09;
+          }
+
+          targetScaleY = 1.1;
+          targetBendX = this.facing * 32;
+          targetTilt = this.facing * 0.19;
+          stiffness = 260;
+          damping = 10;
+
+          if (this.stateTimer <= 0) {
+            this.lookTarget = null;
+            this.vx = 0;
+            this.vy = 0;
+            this.hopLift = 0;
+            this.hopLiftVel = 0;
+            this.state = 'idle';
+            this.stateTimer = 1.2 + Math.random() * 1.4;
+            this.interactionCooldown = 3.0;
+          }
+          break;
+        }
+
         this.vy += 1250 * dt;
         this.x += this.vx * dt;
         this.y += this.vy * dt;
@@ -589,6 +922,84 @@ export class PetEntity {
       }
 
       case 'knocked': {
+        if (this.movementMode === 'roam') {
+          const drag = Math.exp(-2.3 * dt);
+          this.vx *= drag;
+          this.vy *= drag;
+          this.x += this.vx * dt;
+          this.y += this.vy * dt;
+
+          let bounced = false;
+          if (this.x < margin) {
+            this.x = margin;
+            this.vx = Math.abs(this.vx) * 0.6;
+            this.facing = 1;
+            bounced = true;
+          } else if (this.x > this.stageWidth - margin) {
+            this.x = this.stageWidth - margin;
+            this.vx = -Math.abs(this.vx) * 0.6;
+            this.facing = -1;
+            bounced = true;
+          }
+          if (this.y < roamMinY) {
+            this.y = roamMinY;
+            this.vy = Math.abs(this.vy) * 0.6;
+            bounced = true;
+          } else if (this.y > roamMaxY) {
+            this.y = roamMaxY;
+            this.vy = -Math.abs(this.vy) * 0.6;
+            bounced = true;
+          }
+          if (bounced) {
+            soundEffects.playBounce(0.75);
+          }
+
+          this.hopLiftVel -= 1550 * dt;
+          this.hopLift += this.hopLiftVel * dt;
+          if (this.hopLift <= 0) {
+            this.hopLift = 0;
+            const impact = Math.abs(this.hopLiftVel);
+            if (impact > 220) {
+              this.hopLiftVel = impact * 0.38;
+              this.vx *= 0.68;
+              this.vy *= 0.68;
+              this.scaleYSpring.value = 0.72;
+              this.scaleYSpring.velocity = 3.8;
+              particles.emitDust(this.x, this.y, 6);
+              soundEffects.playBounce(Math.min(1.4, impact / 560));
+            } else {
+              this.hopLiftVel = 0;
+            }
+          }
+
+          const speed = Math.hypot(this.vx, this.vy);
+          targetScaleY = 0.92 + Math.min(0.2, (speed + Math.abs(this.hopLiftVel)) / 1800);
+          targetBendX = Math.max(-42, Math.min(42, -this.vx * 0.045));
+          targetTilt = Math.max(-0.42, Math.min(0.42, this.vx * 0.00055));
+          stiffness = 220;
+          damping = 10;
+
+          if (speed < 36 && this.hopLift <= 0.5 && Math.abs(this.hopLiftVel) < 10) {
+            this.vx = 0;
+            this.vy = 0;
+            this.hopLift = 0;
+            this.hopLiftVel = 0;
+            this.scaleYSpring.value = 0.8;
+            this.scaleYSpring.velocity = 2.8;
+            particles.emitDust(this.x, this.y, 4);
+            soundEffects.playBounce(0.65);
+            if (Math.random() < 0.45) {
+              this.state = 'dizzy';
+              this.dizzyPhase = 0;
+              this.stateTimer = 1.9;
+            } else {
+              this.state = 'idle';
+              this.stateTimer = 1.2 + Math.random() * 1.4;
+            }
+          }
+          break;
+        }
+
         this.vy += 1850 * dt;
         this.x += this.vx * dt;
         this.y += this.vy * dt;
@@ -663,6 +1074,72 @@ export class PetEntity {
         this.stateTimer -= dt;
         this.hopPhase += dt * 7.2;
         const hopSin = Math.abs(Math.sin(this.hopPhase));
+
+        if (this.movementMode === 'roam') {
+          if (!this.roamTarget) {
+            const nextPt = this.pickRandomRoamTarget(margin, roamMinY, roamMaxY);
+            this.roamTarget = nextPt;
+            this.roamAngle = Math.atan2(nextPt.y - this.y, nextPt.x - this.x);
+            this.roamCurveBias = (Math.random() - 0.5) * 0.9;
+          }
+
+          const dx = this.roamTarget.x - this.x;
+          const dy = this.roamTarget.y - this.y;
+          const dist = Math.hypot(dx, dy);
+
+          const baseAngle = Math.atan2(dy, dx);
+          const curveFade = this.roamTarget.isInteraction ? 0 : Math.min(1, dist / 150);
+          const desiredAngle =
+            baseAngle + Math.sin(this.stateTimer * 1.35) * this.roamCurveBias * curveFade;
+
+          let diff = desiredAngle - this.roamAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.roamAngle += diff * Math.min(1, dt * 4.5);
+
+          this.vx = Math.cos(this.roamAngle) * cfg.speed;
+          this.vy = Math.sin(this.roamAngle) * cfg.speed * 0.88;
+          this.x += this.vx * dt;
+          this.y += this.vy * dt;
+
+          // Keep smoothly within desktop safe area
+          if (this.x <= margin) {
+            this.x = margin;
+            this.roamAngle = Math.atan2(Math.sin(this.roamAngle), Math.abs(Math.cos(this.roamAngle)));
+          } else if (this.x >= this.stageWidth - margin) {
+            this.x = this.stageWidth - margin;
+            this.roamAngle = Math.atan2(Math.sin(this.roamAngle), -Math.abs(Math.cos(this.roamAngle)));
+          }
+          if (this.y <= roamMinY) {
+            this.y = roamMinY;
+            this.roamAngle = Math.atan2(Math.abs(Math.sin(this.roamAngle)), Math.cos(this.roamAngle));
+          } else if (this.y >= roamMaxY) {
+            this.y = roamMaxY;
+            this.roamAngle = Math.atan2(-Math.abs(Math.sin(this.roamAngle)), Math.cos(this.roamAngle));
+          }
+
+          if (Math.abs(this.vx) > 8) {
+            this.facing = this.vx >= 0 ? 1 : -1;
+          }
+
+          this.hopLift = hopSin * 11;
+          targetScaleY = 0.93 + hopSin * 0.11;
+          targetTilt = Math.sin(this.hopPhase) * 0.075 + (this.vx / Math.max(80, cfg.speed)) * 0.04;
+          targetBendX = -this.facing * 5;
+
+          const arrived = !this.roamTarget.isInteraction && dist < 26;
+          if ((arrived || this.stateTimer <= 0) && hopSin < 0.28) {
+            this.hopLift = 0;
+            this.vx = 0;
+            this.vy = 0;
+            this.roamTarget = null;
+            this.state = 'idle';
+            const [minI, maxI] = cfg.idleRange;
+            this.stateTimer = minI + Math.random() * (maxI - minI);
+          }
+          break;
+        }
+
         this.y = this.groundY - hopSin * 16;
         this.x += this.facing * cfg.speed * dt;
 
@@ -704,10 +1181,19 @@ export class PetEntity {
           if (Math.random() < cfg.walkChance) {
             this.state = 'walk';
             this.hopPhase = 0;
-            this.facing = Math.random() > 0.5 ? 1 : -1;
-            if (this.x < margin + 50) this.facing = 1;
-            if (this.x > this.stageWidth - margin - 50) this.facing = -1;
-            this.stateTimer = 1.6 + Math.random() * 2.8;
+            if (this.movementMode === 'roam') {
+              const nextPt = this.pickRandomRoamTarget(margin, roamMinY, roamMaxY);
+              this.roamTarget = nextPt;
+              this.roamAngle = Math.atan2(nextPt.y - this.y, nextPt.x - this.x);
+              this.roamCurveBias = (Math.random() - 0.5) * 0.95;
+              this.facing = nextPt.x >= this.x ? 1 : -1;
+              this.stateTimer = 2.0 + Math.random() * 3.2;
+            } else {
+              this.facing = Math.random() > 0.5 ? 1 : -1;
+              if (this.x < margin + 50) this.facing = 1;
+              if (this.x > this.stageWidth - margin - 50) this.facing = -1;
+              this.stateTimer = 1.6 + Math.random() * 2.8;
+            }
           } else {
             const [minI, maxI] = cfg.idleRange;
             this.stateTimer = minI + Math.random() * (maxI - minI);
@@ -731,10 +1217,18 @@ export class PetEntity {
         ? Math.abs(this.blinkProgress - 0.09) / 0.09
         : 1;
 
+    const renderedY = this.movementMode === 'roam' ? this.y - this.hopLift : this.y;
+    const shadowY =
+      this.movementMode === 'roam'
+        ? this.state === 'dragged'
+          ? this.y + 18
+          : this.y
+        : this.groundY;
+
     return {
       x: this.x,
-      y: this.y,
-      groundY: this.groundY,
+      y: renderedY,
+      groundY: shadowY,
       scaleX: sx,
       scaleY: sy,
       bendX: this.bendXSpring.value,

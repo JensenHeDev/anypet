@@ -42,7 +42,10 @@ export class PetInteractionManager {
     if (candidates.length === 0) return false;
 
     // Pick nearest other pet so the ambush feels immediate and dramatic
-    candidates.sort((a, b) => Math.abs(a.x - actor.x) - Math.abs(b.x - actor.x));
+    candidates.sort(
+      (a, b) =>
+        Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y)
+    );
     const target = candidates[0];
 
     this.cancelInteractionsFor(actorId, entities);
@@ -132,7 +135,10 @@ export class PetInteractionManager {
     if (targetPool.length === 0) return;
 
     // Slightly favor closer targets so interactions look natural
-    targetPool.sort((a, b) => Math.abs(a.x - actor.x) - Math.abs(b.x - actor.x));
+    targetPool.sort(
+      (a, b) =>
+        Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y)
+    );
     const pickIdx = Math.random() < 0.7 ? 0 : Math.floor(Math.random() * targetPool.length);
     const target = targetPool[pickIdx];
 
@@ -169,7 +175,7 @@ export class PetInteractionManager {
   ): void {
     const actorSize = getSize(actor.profile);
     const targetSize = getSize(target.profile);
-    const dist = Math.abs(target.x - actor.x);
+    const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
     const strikeRange = Math.max(240, (actorSize.width + targetSize.width) * 1.45);
 
     if (dist <= strikeRange) {
@@ -184,7 +190,7 @@ export class PetInteractionManager {
         retaliationDepth,
       });
     } else {
-      actor.steerWalkToward(target.x, 4.5);
+      actor.steerWalkToward(target.x, 4.5, target.y);
       this.active.push({
         kind: 'attack',
         actorId: actor.profile.id,
@@ -222,8 +228,10 @@ export class PetInteractionManager {
       const actorSize = getSize(actor.profile);
       const targetSize = getSize(target.profile);
       const dx = target.x - actor.x;
-      const dist = Math.abs(dx);
+      const dy = target.y - actor.y;
+      const dist = Math.hypot(dx, dy);
       const dir: 1 | -1 = dx >= 0 ? 1 : -1;
+      const dyRatio = Math.abs(dx) > 1 ? Math.max(-1.6, Math.min(1.6, dy / Math.abs(dx))) : Math.sign(dy);
 
       item.timer -= dt;
       actor.setLookTarget({ x: target.x, y: target.y - targetSize.height * 0.55 });
@@ -235,7 +243,7 @@ export class PetInteractionManager {
             this.active.splice(i, 1);
             continue;
           }
-          actor.steerWalkToward(target.x, 1.5);
+          actor.steerWalkToward(target.x, 1.5, target.y);
           const strikeRange = Math.max(220, (actorSize.width + targetSize.width) * 1.35);
           if (dist <= strikeRange) {
             actor.startAttackWindup(target.x, particles, actorSize.height);
@@ -253,7 +261,7 @@ export class PetInteractionManager {
           actor.facing = dir;
           if (item.timer <= 0) {
             const dashSpeed = Math.min(720, Math.max(520, dist * 2.4));
-            actor.startAttackDash(dir, dashSpeed, particles);
+            actor.startAttackDash(dir, dashSpeed, particles, dyRatio);
             item.phase = 'dash';
             item.timer = 0.72;
           }
@@ -261,8 +269,8 @@ export class PetInteractionManager {
           const hitDist = Math.max(46, (actorSize.width + targetSize.width) * 0.34);
           if (dist <= hitDist) {
             const power = actor.profile.liveliness === 'hyper' ? 1.15 : 0.9;
-            target.receiveHit(dir, power, particles, targetSize.height);
-            actor.finishAttackBounce((dir === 1 ? -1 : 1) as 1 | -1);
+            target.receiveHit(dir, power, particles, targetSize.height, dyRatio);
+            actor.finishAttackBounce((dir === 1 ? -1 : 1) as 1 | -1, -dyRatio * 0.5);
 
             // Chance for victim to retaliate once it lands!
             if (item.retaliationDepth < 1 && Math.random() < 0.42) {
@@ -288,7 +296,7 @@ export class PetInteractionManager {
             this.active.splice(i, 1);
             continue;
           }
-          actor.steerWalkToward(target.x, 1.5);
+          actor.steerWalkToward(target.x, 1.5, target.y);
           const meetDist = Math.max(58, (actorSize.width + targetSize.width) * 0.44);
           if (dist <= meetDist && target.isAvailableForInteraction(true)) {
             const duration = 2.0 + Math.random() * 0.8;
@@ -315,11 +323,11 @@ export class PetInteractionManager {
             this.active.splice(i, 1);
             continue;
           }
-          actor.steerWalkToward(target.x, 1.5);
+          actor.steerWalkToward(target.x, 1.5, target.y);
           const pokeDist = Math.max(62, (actorSize.width + targetSize.width) * 0.45);
           if (dist <= pokeDist && target.isAvailableForInteraction(true)) {
             target.startle(dir, particles, targetSize.height);
-            actor.finishAttackBounce((dir === 1 ? -1 : 1) as 1 | -1);
+            actor.finishAttackBounce((dir === 1 ? -1 : 1) as 1 | -1, -dyRatio * 0.5);
             this.active.splice(i, 1);
           } else if (item.timer <= 0) {
             actor.cancelInteraction();

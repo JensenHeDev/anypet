@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Compass,
   Copy,
   Edit3,
   Eye,
@@ -24,6 +25,7 @@ export default function StudioApp() {
       lockedClickThrough: false,
       soundEnabled: true,
       groundOffset: 0,
+      movementMode: 'roam',
       aiCartoon: {
         provider: 'volcengine',
         apiKey: '',
@@ -187,6 +189,28 @@ export default function StudioApp() {
           </button>
 
           <button
+            title="切换桌宠移动方式：全屏无规则漫游 / 底部贴边行走"
+            onClick={() =>
+              void window.anypet.updateSettings({
+                movementMode:
+                  (state.settings.movementMode ?? 'roam') === 'roam' ? 'ground' : 'roam',
+              })
+            }
+            style={{
+              ...iconBtnStyle,
+              borderColor:
+                (state.settings.movementMode ?? 'roam') === 'roam'
+                  ? 'rgba(255, 132, 75, 0.65)'
+                  : 'rgba(255,255,255,0.12)',
+              color:
+                (state.settings.movementMode ?? 'roam') === 'roam' ? '#ffc3a6' : '#cbd5e1',
+            }}
+          >
+            <Compass size={15} />
+            {(state.settings.movementMode ?? 'roam') === 'roam' ? '全屏漫游' : '底栏行走'}
+          </button>
+
+          <button
             title="专注防误触模式：桌宠半透明且完全穿透鼠标"
             onClick={() =>
               void window.anypet.updateSettings({
@@ -220,8 +244,8 @@ export default function StudioApp() {
       </div>
 
       {/* Main Content */}
-      <div style={{ flex: 1, minHeight: 0 }}>
-        {tab === 'workshop' ? (
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <div style={{ display: tab === 'workshop' ? 'block' : 'none', height: '100%' }}>
           <CutoutEditor
             editingPet={editingPet}
             autoImport={autoImport}
@@ -237,7 +261,8 @@ export default function StudioApp() {
             }}
             onCancelEdit={() => setEditingPet(null)}
           />
-        ) : (
+        </div>
+        {tab === 'wardrobe' && (
           <div
             style={{
               height: '100%',

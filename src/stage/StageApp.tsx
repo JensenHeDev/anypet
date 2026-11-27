@@ -55,7 +55,13 @@ export default function StageApp() {
   const interactionManagerRef = useRef<PetInteractionManager>(new PetInteractionManager());
   const stateRef = useRef<AppStatePayload>({
     pets: [],
-    settings: { lockedClickThrough: false, soundEnabled: true, groundOffset: 0, petInteractionsEnabled: true },
+    settings: {
+      lockedClickThrough: false,
+      soundEnabled: true,
+      groundOffset: 0,
+      petInteractionsEnabled: true,
+      movementMode: 'roam',
+    },
   });
 
   const [appState, setAppState] = useState<AppStatePayload>(stateRef.current);
@@ -93,18 +99,21 @@ export default function StageApp() {
     }
     rendererRef.current.pruneCache(activeIds);
 
+    const movementMode = nextState.settings.movementMode ?? 'roam';
+
     activePets.forEach((profile, index) => {
       const existing = entitiesRef.current.get(profile.id);
       if (existing) {
         existing.profile = profile;
         existing.updateStageBounds(width, groundY);
+        existing.setMovementMode(movementMode);
       } else {
         const spreadX =
           width * 0.5 + (index - (activePets.length - 1) / 2) * 160;
         const clampedX = Math.max(90, Math.min(width - 90, spreadX));
         entitiesRef.current.set(
           profile.id,
-          new PetEntity(profile, width, groundY, clampedX, true)
+          new PetEntity(profile, width, groundY, clampedX, true, movementMode)
         );
       }
     });
@@ -583,6 +592,16 @@ export default function StageApp() {
               onClick={() =>
                 void window.anypet.patchPet(menuPet.id, {
                   flipOnWalk: !menuPet.flipOnWalk,
+                })
+              }
+            />
+            <MenuToggle
+              label="🧭 桌面全屏无规则漫游"
+              checked={(appState.settings.movementMode ?? 'roam') === 'roam'}
+              onClick={() =>
+                void window.anypet.updateSettings({
+                  movementMode:
+                    (appState.settings.movementMode ?? 'roam') === 'roam' ? 'ground' : 'roam',
                 })
               }
             />

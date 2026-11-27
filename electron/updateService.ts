@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { UpdateStatePayload } from '../src/shared/types';
 
-export const GITHUB_OWNER = 'Adkins7';
+export const GITHUB_OWNER = 'JensenHeDev';
 export const GITHUB_REPO = 'anypet';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;

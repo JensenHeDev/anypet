@@ -399,7 +399,7 @@ export default function UpdateModal({
                 正在连接 GitHub 检查最新版本...
               </div>
               <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                仓库：github.com/Adkins7/anypet
+                仓库：github.com/JensenHeDev/anypet
               </div>
             </div>
           )}

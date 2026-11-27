@@ -1,4 +1,4 @@
-export const GITHUB_OWNER = 'Adkins7';
+export const GITHUB_OWNER = 'JensenHeDev';
 export const GITHUB_REPO = 'anypet';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;

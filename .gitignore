@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build & Release outputs
+dist/
+dist-electron/
+release/
+build/
+
+# Runtime assets copied on postinstall (npm run copy:ort)
+public/ort/
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment & local IDE files
+.env
+.env.local
+.vscode/
+.idea/

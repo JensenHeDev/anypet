@@ -1,0 +1,523 @@
+import type { PetProfile } from '../shared/types';
+
+export type PetBehaviorState =
+  | 'idle'
+  | 'walk'
+  | 'dragged'
+  | 'falling'
+  | 'petted'
+  | 'poked'
+  | 'dizzy'
+  | 'sleep'
+  | 'attack_windup'
+  | 'attack_dash'
+  | 'knocked'
+  | 'nuzzle';
+
+export interface PetRenderPose {
+  x: number;
+  y: number;
+  groundY: number;
+  scaleX: number;
+  scaleY: number;
+  bendX: number;
+  tiltRad: number;
+  breathPhase: number;
+  facing: 1 | -1;
+  state: PetBehaviorState;
+  blinkOpen: number;
+  eyeLookX: number;
+  eyeLookY: number;
+  dizzyPhase: number;
+  opacity: number;
+}
+
+interface CachedSprite {
+  key: string;
+  canvas: HTMLCanvasElement;
+  imgWidth: number;
+  imgHeight: number;
+  pad: number;
+  alphaData: Uint8ClampedArray;
+  canvasWidth: number;
+  canvasHeight: number;
+  ready: boolean;
+}
+
+const SLICES = 24;
+const OUTLINE_PAD = 8;
+
+export class JellyRenderer {
+  private cache = new Map<string, CachedSprite>();
+
+  public pruneCache(activeIds: Set<string>): void {
+    for (const id of this.cache.keys()) {
+      if (!activeIds.has(id)) {
+        this.cache.delete(id);
+      }
+    }
+  }
+
+  private getSprite(pet: PetProfile): CachedSprite {
+    const key = `${pet.id}|${pet.outlineEnabled ? '1' : '0'}|${pet.imageDataUrl.length}|${pet.imageDataUrl.slice(-32)}`;
+    const existing = this.cache.get(pet.id);
+    if (existing && existing.key === key) {
+      return existing;
+    }
+
+    const canvas = document.createElement('canvas');
+    const entry: CachedSprite = {
+      key,
+      canvas,
+      imgWidth: Math.max(1, pet.width),
+      imgHeight: Math.max(1, pet.height),
+      pad: OUTLINE_PAD,
+      alphaData: new Uint8ClampedArray(0),
+      canvasWidth: 1,
+      canvasHeight: 1,
+      ready: false,
+    };
+    this.cache.set(pet.id, entry);
+
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || pet.width || 220;
+      const h = img.naturalHeight || pet.height || 220;
+      const pad = OUTLINE_PAD;
+      const cw = w + pad * 2;
+      const ch = h + pad * 2;
+      canvas.width = cw;
+      canvas.height = ch;
+
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      if (pet.outlineEnabled) {
+        const maskCanvas = document.createElement('canvas');
+        maskCanvas.width = cw;
+        maskCanvas.height = ch;
+        const mctx = maskCanvas.getContext('2d');
+        if (mctx) {
+          const radius = 3.5;
+          const angles = 16;
+          for (let i = 0; i < angles; i++) {
+            const a = (i / angles) * Math.PI * 2;
+            mctx.drawImage(
+              img,
+              pad + Math.cos(a) * radius,
+              pad + Math.sin(a) * radius,
+              w,
+              h
+            );
+          }
+          mctx.globalCompositeOperation = 'source-in';
+          mctx.fillStyle = '#ffffff';
+          mctx.fillRect(0, 0, cw, ch);
+
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+          ctx.shadowBlur = 6;
+          ctx.shadowOffsetY = 2;
+          ctx.drawImage(maskCanvas, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      ctx.drawImage(img, pad, pad, w, h);
+      const imageData = ctx.getImageData(0, 0, cw, ch).data;
+      const alpha = new Uint8ClampedArray(cw * ch);
+      for (let i = 0; i < alpha.length; i++) {
+        alpha[i] = imageData[i * 4 + 3];
+      }
+
+      entry.imgWidth = w;
+      entry.imgHeight = h;
+      entry.canvasWidth = cw;
+      entry.canvasHeight = ch;
+      entry.alphaData = alpha;
+      entry.ready = true;
+    };
+    img.src = pet.imageDataUrl;
+    return entry;
+  }
+
+  public getDisplaySize(pet: PetProfile): { width: number; height: number } {
+    const sprite = this.cache.get(pet.id);
+    const w = sprite?.ready ? sprite.imgWidth : pet.width;
+    const h = sprite?.ready ? sprite.imgHeight : pet.height;
+    const baseFit = 180 / Math.max(w, h, 1);
+    const finalScale = baseFit * pet.scale * 1.45;
+    return {
+      width: w * finalScale,
+      height: h * finalScale,
+    };
+  }
+
+  private getSliceOffsetX(u: number, pose: PetRenderPose): number {
+    if (pose.state === 'dragged') {
+      return pose.bendX * Math.pow(u, 1.35);
+    }
+    return pose.bendX * Math.pow(1 - u, 1.45);
+  }
+
+  public hitTest(pet: PetProfile, pose: PetRenderPose, px: number, py: number): boolean {
+    const sprite = this.getSprite(pet);
+    if (!sprite.ready) return false;
+
+    const { width: dispW, height: dispH } = this.getDisplaySize(pet);
+    const pivotY = pose.y - dispH * 0.45;
+
+    // Inverse rotate around pivot
+    const dx = px - pose.x;
+    const dy = py - pivotY;
+    const cos = Math.cos(-pose.tiltRad);
+    const sin = Math.sin(-pose.tiltRad);
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos + pivotY;
+
+    const totalH = dispH * Math.max(0.3, pose.scaleY);
+    const topY = pose.y - totalH;
+    if (ly < topY - 10 || ly > pose.y + 10) return false;
+
+    const u = Math.min(1, Math.max(0, (ly - topY) / Math.max(1, totalH)));
+    const sliceOffset = this.getSliceOffsetX(u, pose);
+    const breathAmp = pose.state === 'sleep' ? 0.032 : 0.018;
+    const sliceScaleX =
+      pose.scaleX * (1 + breathAmp * Math.sin(pose.breathPhase) * Math.sin(u * Math.PI));
+
+    const facing = pet.flipOnWalk ? pose.facing : 1;
+    const unflippedX = (lx - sliceOffset) / (facing * Math.max(0.25, sliceScaleX));
+
+    const imgX = Math.round(((unflippedX + dispW * 0.5) / dispW) * sprite.imgWidth + sprite.pad);
+    const imgY = Math.round(u * sprite.imgHeight + sprite.pad);
+
+    if (imgX < 0 || imgX >= sprite.canvasWidth || imgY < 0 || imgY >= sprite.canvasHeight) {
+      return false;
+    }
+    return sprite.alphaData[imgY * sprite.canvasWidth + imgX] > 20;
+  }
+
+  public renderPet(ctx: CanvasRenderingContext2D, pet: PetProfile, pose: PetRenderPose): void {
+    const sprite = this.getSprite(pet);
+    if (!sprite.ready) return;
+
+    const { width: dispW, height: dispH } = this.getDisplaySize(pet);
+    const unitScale = dispW / sprite.imgWidth;
+    const padDisp = sprite.pad * unitScale;
+
+    // Ground contact shadow
+    const heightAboveGround = Math.max(0, pose.groundY - pose.y);
+    const shadowFade = Math.max(0.18, 1 - heightAboveGround / 280);
+    const shadowRx = Math.max(14, dispW * 0.36 * pose.scaleX * shadowFade);
+    const shadowRy = Math.max(4, shadowRx * 0.22);
+
+    ctx.save();
+    ctx.globalAlpha = 0.26 * shadowFade * pose.opacity;
+    ctx.fillStyle = '#090b10';
+    ctx.beginPath();
+    ctx.ellipse(pose.x, pose.groundY + 2, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const totalH = dispH * pose.scaleY;
+    const topY = pose.y - totalH;
+    const pivotY = pose.y - dispH * 0.45;
+    const facing = pet.flipOnWalk ? pose.facing : 1;
+    const breathAmp = pose.state === 'sleep' ? 0.032 : 0.018;
+    const breathWave = Math.sin(pose.breathPhase);
+
+    ctx.save();
+    ctx.globalAlpha = pose.opacity;
+    ctx.translate(pose.x, pivotY);
+    ctx.rotate(pose.tiltRad);
+    ctx.translate(0, -pivotY);
+
+    // 24-strip 2.5D jelly deformation render
+    const srcBodyH = sprite.imgHeight;
+    for (let i = 0; i < SLICES; i++) {
+      const u0 = i / SLICES;
+      const u1 = (i + 1) / SLICES;
+      const uMid = (u0 + u1) * 0.5;
+
+      const sy = i === 0 ? 0 : sprite.pad + u0 * srcBodyH;
+      const syEnd = i === SLICES - 1 ? sprite.canvasHeight : sprite.pad + u1 * srcBodyH;
+      const sh = Math.max(0.5, syEnd - sy);
+
+      const sliceScaleX =
+        pose.scaleX * (1 + breathAmp * breathWave * Math.sin(uMid * Math.PI));
+      const sliceOffsetX = this.getSliceOffsetX(uMid, pose);
+
+      const dstW = sprite.canvasWidth * unitScale * sliceScaleX;
+      const dy =
+        i === 0
+          ? topY - padDisp * pose.scaleY
+          : topY + u0 * totalH;
+      const dyEnd =
+        i === SLICES - 1
+          ? pose.y + padDisp * pose.scaleY
+          : topY + u1 * totalH;
+      const dh = dyEnd - dy + 0.65; // 0.65px overlap prevents subpixel seams
+
+      ctx.save();
+      ctx.translate(sliceOffsetX, 0);
+      ctx.scale(facing, 1);
+      ctx.drawImage(
+        sprite.canvas,
+        0,
+        sy,
+        sprite.canvasWidth,
+        sh,
+        -dstW * 0.5,
+        dy,
+        dstW,
+        dh
+      );
+      ctx.restore();
+    }
+
+    // Optional "点睛成精" animated eyes & blush accessory
+    if (pet.eyes.enabled) {
+      this.renderEyesAccessory(ctx, pet, pose, dispW, totalH, topY, facing, breathAmp, breathWave);
+    }
+
+    // Dizzy halo stars
+    if (pose.state === 'dizzy') {
+      ctx.save();
+      ctx.font = '700 18px "Segoe UI Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let k = 0; k < 3; k++) {
+        const ang = pose.dizzyPhase + (k * Math.PI * 2) / 3;
+        const ox = this.getSliceOffsetX(0, pose) + Math.cos(ang) * (dispW * 0.28);
+        const oy = topY - 12 + Math.sin(ang) * 7;
+        ctx.fillText(k % 2 === 0 ? '⭐' : '💫', ox, oy);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private renderEyesAccessory(
+    ctx: CanvasRenderingContext2D,
+    pet: PetProfile,
+    pose: PetRenderPose,
+    dispW: number,
+    totalH: number,
+    topY: number,
+    facing: number,
+    breathAmp: number,
+    breathWave: number
+  ): void {
+    const cfg = pet.eyes;
+    const u = Math.min(0.95, Math.max(0.05, cfg.centerY));
+    const sliceOffsetX = this.getSliceOffsetX(u, pose);
+    const sliceScaleX =
+      pose.scaleX * (1 + breathAmp * breathWave * Math.sin(u * Math.PI));
+
+    const anchorX =
+      sliceOffsetX + (cfg.centerX - 0.5) * dispW * sliceScaleX * facing;
+    const anchorY = topY + u * totalH;
+    const halfSpan = (cfg.spacing * dispW * sliceScaleX) * 0.5;
+    const eyeR = Math.max(4, cfg.eyeSize * dispW * Math.min(sliceScaleX, pose.scaleY));
+
+    // Rosy blush cheeks
+    if (cfg.blushEnabled) {
+      ctx.save();
+      ctx.fillStyle =
+        pose.state === 'petted' || pose.state === 'nuzzle'
+          ? 'rgba(255, 105, 135, 0.72)'
+          : 'rgba(255, 128, 150, 0.52)';
+      const cheekOffset = halfSpan + eyeR * 0.72;
+      const cheekY = anchorY + eyeR * 0.95;
+      ctx.beginPath();
+      ctx.ellipse(anchorX - cheekOffset, cheekY, eyeR * 0.82, eyeR * 0.45, 0, 0, Math.PI * 2);
+      ctx.ellipse(anchorX + cheekOffset, cheekY, eyeR * 0.82, eyeR * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const leftX = anchorX - halfSpan;
+    const rightX = anchorX + halfSpan;
+    const eyeEntries: Array<{ ex: number; side: -1 | 1 }> = [
+      { ex: leftX, side: -1 },
+      { ex: rightX, side: 1 },
+    ];
+
+    for (const { ex, side } of eyeEntries) {
+      ctx.save();
+      ctx.translate(ex, anchorY);
+
+      if (pose.state === 'petted' || pose.state === 'nuzzle') {
+        // Happy ^ ^ eyes
+        ctx.strokeStyle = '#231815';
+        ctx.lineWidth = Math.max(2.2, eyeR * 0.34);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, eyeR * 0.25, eyeR * 0.85, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      } else if (pose.state === 'knocked') {
+        // Comical > < wincing eyes
+        ctx.strokeStyle = '#231815';
+        ctx.lineWidth = Math.max(2.2, eyeR * 0.32);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (side === -1) {
+          ctx.moveTo(-eyeR * 0.65, -eyeR * 0.55);
+          ctx.lineTo(eyeR * 0.55, 0);
+          ctx.lineTo(-eyeR * 0.65, eyeR * 0.55);
+        } else {
+          ctx.moveTo(eyeR * 0.65, -eyeR * 0.55);
+          ctx.lineTo(-eyeR * 0.55, 0);
+          ctx.lineTo(eyeR * 0.65, eyeR * 0.55);
+        }
+        ctx.stroke();
+      } else if (pose.state === 'attack_windup' || pose.state === 'attack_dash') {
+        // Fierce focused eyes with angled angry brows
+        ctx.fillStyle = '#1e1918';
+        ctx.beginPath();
+        ctx.ellipse(
+          pose.eyeLookX * eyeR * 0.26,
+          pose.eyeLookY * eyeR * 0.14,
+          eyeR * 0.82,
+          eyeR * 0.86,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(
+          pose.eyeLookX * eyeR * 0.26 - eyeR * 0.2,
+          pose.eyeLookY * eyeR * 0.14 - eyeR * 0.22,
+          eyeR * 0.26,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
+        // Angry slanted eyebrow
+        ctx.strokeStyle = '#231815';
+        ctx.lineWidth = Math.max(2.2, eyeR * 0.32);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        if (side === -1) {
+          ctx.moveTo(-eyeR * 0.95, -eyeR * 1.15);
+          ctx.lineTo(eyeR * 0.75, -eyeR * 0.55);
+        } else {
+          ctx.moveTo(eyeR * 0.95, -eyeR * 1.15);
+          ctx.lineTo(-eyeR * 0.75, -eyeR * 0.55);
+        }
+        ctx.stroke();
+      } else if (pose.state === 'sleep') {
+        // Closed relaxed u u eyes
+        ctx.strokeStyle = '#231815';
+        ctx.lineWidth = Math.max(2, eyeR * 0.3);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, -eyeR * 0.1, eyeR * 0.8, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+      } else if (pose.state === 'dizzy') {
+        // Swirly @ @ eyes
+        ctx.strokeStyle = '#231815';
+        ctx.lineWidth = Math.max(1.8, eyeR * 0.24);
+        ctx.beginPath();
+        for (let t = 0; t < Math.PI * 3.5; t += 0.25) {
+          const r = (t / (Math.PI * 3.5)) * eyeR;
+          const sx = Math.cos(t + pose.dizzyPhase * 2) * r;
+          const sy = Math.sin(t + pose.dizzyPhase * 2) * r;
+          if (t === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      } else if (pose.blinkOpen < 0.2) {
+        // Blink line
+        ctx.strokeStyle = '#231815';
+        ctx.lineWidth = Math.max(2, eyeR * 0.3);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-eyeR * 0.85, 0);
+        ctx.lineTo(eyeR * 0.85, 0);
+        ctx.stroke();
+      } else if (cfg.style === 'googly') {
+        // White sclera + lively tracking pupil
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#1f2329';
+        ctx.lineWidth = Math.max(1.8, eyeR * 0.22);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, eyeR * 1.05, eyeR * 1.15 * pose.blinkOpen, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const pMax = eyeR * 0.42;
+        const px = Math.max(-pMax, Math.min(pMax, pose.eyeLookX * pMax));
+        const py = Math.max(-pMax, Math.min(pMax, pose.eyeLookY * pMax * pose.blinkOpen));
+        ctx.fillStyle = '#14171d';
+        ctx.beginPath();
+        ctx.arc(px, py, eyeR * 0.52, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px - eyeR * 0.16, py - eyeR * 0.18, eyeR * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (cfg.style === 'sleepy') {
+        // Cozy half-lidded cute bean eyes
+        ctx.fillStyle = '#231815';
+        ctx.beginPath();
+        ctx.ellipse(
+          pose.eyeLookX * eyeR * 0.18,
+          pose.eyeLookY * eyeR * 0.15,
+          eyeR * 0.88,
+          eyeR * 0.65 * pose.blinkOpen,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-eyeR * 0.22, -eyeR * 0.14, eyeR * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // 'cute' glossy eyes with dual specular highlights
+        ctx.fillStyle = '#1e1918';
+        ctx.beginPath();
+        ctx.ellipse(
+          pose.eyeLookX * eyeR * 0.22,
+          pose.eyeLookY * eyeR * 0.18,
+          eyeR * 0.85,
+          eyeR * 1.02 * pose.blinkOpen,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(
+          pose.eyeLookX * eyeR * 0.22 - eyeR * 0.26,
+          pose.eyeLookY * eyeR * 0.18 - eyeR * 0.3,
+          eyeR * 0.32,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(
+          pose.eyeLookX * eyeR * 0.22 + eyeR * 0.24,
+          pose.eyeLookY * eyeR * 0.18 + eyeR * 0.26,
+          eyeR * 0.15,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+}

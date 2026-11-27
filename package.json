@@ -1,0 +1,70 @@
+{
+  "name": "anypet-desktop",
+  "version": "1.0.0",
+  "description": "万物桌宠 AnyPet — 上传任意照片，秒变 2.5D 果冻物理桌面宠物",
+  "main": "dist-electron/electron/main.js",
+  "type": "module",
+  "scripts": {
+    "copy:ort": "node scripts/copy-ort.mjs",
+    "postinstall": "node scripts/copy-ort.mjs",
+    "icon:gen": "node scripts/generate-icon.mjs",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/write-electron-pkg.mjs",
+    "build": "npm run copy:ort && npm run build:electron && vite build",
+    "dist": "npm run icon:gen && npm run build && electron-builder --win nsis",
+    "start": "npm run build && electron .",
+    "dev": "node scripts/dev.mjs"
+  },
+  "dependencies": {
+    "@imgly/background-removal": "1.7.0",
+    "lucide-react": "^0.460.0",
+    "onnxruntime-web": "1.21.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.3",
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  },
+  "build": {
+    "appId": "com.anypet.desktop",
+    "productName": "万物桌宠 AnyPet",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "!node_modules/**/*"
+    ],
+    "asar": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "万物桌宠 AnyPet",
+      "uninstallDisplayName": "万物桌宠 AnyPet",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

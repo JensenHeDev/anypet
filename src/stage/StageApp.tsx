@@ -1,0 +1,726 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { AppStatePayload, Liveliness, PetProfile } from '../shared/types';
+import { JellyRenderer } from './JellyRenderer';
+import { ParticleSystem } from './ParticleSystem';
+import { PetEntity } from './PetEntity';
+import { PetInteractionManager } from './PetInteractionManager';
+import { soundEffects } from './soundEffects';
+
+interface ContextMenuState {
+  petId: string;
+  anchorX: number;
+  anchorY: number;
+  x: number;
+  y: number;
+  measured: boolean;
+}
+
+const MENU_MARGIN = 12;
+const MENU_OFFSET_X = 8;
+const MENU_FALLBACK_W = 260;
+const MENU_FALLBACK_H = 380;
+
+function computeMenuPosition(
+  anchorX: number,
+  anchorY: number,
+  menuW: number,
+  menuH: number,
+  viewportW: number,
+  viewportH: number
+): { x: number; y: number } {
+  const rightX = anchorX + MENU_OFFSET_X;
+  const preferredX =
+    rightX + menuW <= viewportW - MENU_MARGIN
+      ? rightX
+      : anchorX - menuW - MENU_OFFSET_X;
+  const maxX = Math.max(MENU_MARGIN, viewportW - menuW - MENU_MARGIN);
+  const maxY = Math.max(MENU_MARGIN, viewportH - menuH - MENU_MARGIN);
+
+  const x = Math.min(maxX, Math.max(MENU_MARGIN, Math.round(preferredX)));
+  const y = Math.min(maxY, Math.max(MENU_MARGIN, Math.round(anchorY - menuH * 0.6)));
+  return { x, y };
+}
+
+const LIVELINESS_OPTIONS: { value: Liveliness; label: string }[] = [
+  { value: 'calm', label: '安静' },
+  { value: 'normal', label: '正常' },
+  { value: 'hyper', label: '活泼' },
+];
+
+export default function StageApp() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<JellyRenderer>(new JellyRenderer());
+  const particlesRef = useRef<ParticleSystem>(new ParticleSystem());
+  const entitiesRef = useRef<Map<string, PetEntity>>(new Map());
+  const interactionManagerRef = useRef<PetInteractionManager>(new PetInteractionManager());
+  const stateRef = useRef<AppStatePayload>({
+    pets: [],
+    settings: { lockedClickThrough: false, soundEnabled: true, groundOffset: 0, petInteractionsEnabled: true },
+  });
+
+  const [appState, setAppState] = useState<AppStatePayload>(stateRef.current);
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuOpenRef = useRef(false);
+  menuOpenRef.current = menu !== null;
+  const needsFullClearRef = useRef(true);
+
+  const cursorRef = useRef({ x: -9999, y: -9999 });
+  const dragRef = useRef<{
+    petId: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const syncEntities = (nextState: AppStatePayload) => {
+    stateRef.current = nextState;
+    setAppState(nextState);
+    soundEffects.setEnabled(nextState.settings.soundEnabled);
+
+    const canvas = canvasRef.current;
+    const width = canvas ? canvas.clientWidth : window.innerWidth;
+    const groundY = (canvas ? canvas.clientHeight : window.innerHeight) - nextState.settings.groundOffset;
+
+    const activePets = nextState.pets.filter((p) => p.active);
+    const activeIds = new Set(activePets.map((p) => p.id));
+
+    for (const id of entitiesRef.current.keys()) {
+      if (!activeIds.has(id)) {
+        entitiesRef.current.delete(id);
+        needsFullClearRef.current = true;
+      }
+    }
+    rendererRef.current.pruneCache(activeIds);
+
+    activePets.forEach((profile, index) => {
+      const existing = entitiesRef.current.get(profile.id);
+      if (existing) {
+        existing.profile = profile;
+        existing.updateStageBounds(width, groundY);
+      } else {
+        const spreadX =
+          width * 0.5 + (index - (activePets.length - 1) / 2) * 160;
+        const clampedX = Math.max(90, Math.min(width - 90, spreadX));
+        entitiesRef.current.set(
+          profile.id,
+          new PetEntity(profile, width, groundY, clampedX, true)
+        );
+      }
+    });
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    window.anypet.getState().then((initial) => {
+      if (mounted) syncEntities(initial);
+    });
+
+    const offState = window.anypet.onStateChanged((next) => {
+      if (mounted) syncEntities(next);
+    });
+
+    const offSpawn = window.anypet.onSpawnImpulse((petId) => {
+      const entity = entitiesRef.current.get(petId);
+      const width = window.innerWidth;
+      if (entity) {
+        entity.triggerSpawnDrop(width);
+      }
+    });
+
+    const offSummon = window.anypet.onSummonAll(() => {
+      const list = Array.from(entitiesRef.current.values());
+      list.forEach((e, i) => e.summonToCenter(i, list.length));
+    });
+
+    return () => {
+      mounted = false;
+      offState();
+      offSpawn();
+      offSummon();
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const resize = () => {
+      // Cap DPR at 1.5 to keep full-screen transparent canvas VRAM/fill overhead low
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      needsFullClearRef.current = true;
+
+      const groundY = h - stateRef.current.settings.groundOffset;
+      for (const entity of entitiesRef.current.values()) {
+        entity.updateStageBounds(w, groundY);
+      }
+    };
+
+    resize();
+    window.addEventListener('resize', resize);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let prevDirtyRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+    const ACTIVE_FRAME_MS = 1000 / 45;
+    const IDLE_FRAME_MS = 1000 / 20;
+
+    const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+
+      const entities = entitiesRef.current;
+      const particles = particlesRef.current;
+      let isHighActivity =
+        dragRef.current !== null || particles.hasParticles() || needsFullClearRef.current;
+      if (!isHighActivity) {
+        for (const entity of entities.values()) {
+          if (entity.state !== 'idle' && entity.state !== 'sleep') {
+            isHighActivity = true;
+            break;
+          }
+        }
+      }
+
+      const elapsedMs = now - lastTime;
+      const minInterval = isHighActivity ? ACTIVE_FRAME_MS : IDLE_FRAME_MS;
+      if (elapsedMs < minInterval) {
+        return;
+      }
+
+      const dt = Math.min(0.08, Math.max(0.001, elapsedMs / 1000));
+      lastTime = now;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      // Clear only previous frame's dirty regions instead of the entire 2K/4K screen
+      if (needsFullClearRef.current) {
+        ctx.clearRect(0, 0, w, h);
+        needsFullClearRef.current = false;
+      } else {
+        for (const rect of prevDirtyRects) {
+          const rx = Math.max(0, Math.floor(rect.x));
+          const ry = Math.max(0, Math.floor(rect.y));
+          const rw = Math.min(w - rx, Math.ceil(rect.w + (rect.x - rx)));
+          const rh = Math.min(h - ry, Math.ceil(rect.h + (rect.y - ry)));
+          if (rw > 0 && rh > 0) {
+            ctx.clearRect(rx, ry, rw, rh);
+          }
+        }
+      }
+
+      const nextDirtyRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+      const { lockedClickThrough } = stateRef.current.settings;
+      const opacity = lockedClickThrough ? 0.52 : 1;
+
+      interactionManagerRef.current.update(
+        dt,
+        entities,
+        (profile) => rendererRef.current.getDisplaySize(profile),
+        particles,
+        stateRef.current.settings.petInteractionsEnabled ?? true
+      );
+
+      for (const entity of entities.values()) {
+        const size = rendererRef.current.getDisplaySize(entity.profile);
+        entity.update(
+          dt,
+          cursorRef.current.x,
+          cursorRef.current.y,
+          particles,
+          size.width,
+          size.height
+        );
+        const pose = entity.toPose(opacity);
+        rendererRef.current.renderPet(ctx, entity.profile, pose);
+
+        // Generous bounding box covering jelly squash/stretch, bend, tilt, outline & dizzy stars
+        const maxDim = Math.max(size.width, size.height);
+        const padX = Math.max(64, maxDim * 0.55) + Math.abs(pose.bendX);
+        const padTop = Math.max(72, maxDim * 0.55);
+        const padBottom = 42;
+        const topY = Math.min(pose.y - size.height - padTop, pose.groundY - 28);
+        const bottomY = Math.max(pose.y + padBottom, pose.groundY + 28);
+        nextDirtyRects.push({
+          x: pose.x - size.width * 0.65 - padX,
+          y: topY,
+          w: size.width * 1.3 + padX * 2,
+          h: bottomY - topY,
+        });
+      }
+
+      particles.update(dt);
+      if (particles.hasParticles()) {
+        particles.render(ctx);
+        for (const r of particles.getDirtyRects()) {
+          nextDirtyRects.push(r);
+        }
+      }
+
+      prevDirtyRects = nextDirtyRects;
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
+
+  const hitTestTopPet = (x: number, y: number): PetEntity | null => {
+    const entities = Array.from(entitiesRef.current.values()).reverse();
+    const opacity = stateRef.current.settings.lockedClickThrough ? 0.52 : 1;
+    for (const entity of entities) {
+      if (rendererRef.current.hitTest(entity.profile, entity.toPose(opacity), x, y)) {
+        return entity;
+      }
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    let lastIgnore = true;
+    const setIgnore = (ignore: boolean) => {
+      if (ignore !== lastIgnore) {
+        lastIgnore = ignore;
+        window.anypet.setIgnoreMouse(ignore);
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      const x = e.clientX;
+      const y = e.clientY;
+      cursorRef.current = { x, y };
+
+      if (stateRef.current.settings.lockedClickThrough) {
+        setIgnore(true);
+        return;
+      }
+
+      if (dragRef.current) {
+        const entity = entitiesRef.current.get(dragRef.current.petId);
+        if (entity) {
+          if (
+            Math.hypot(x - dragRef.current.startX, y - dragRef.current.startY) > 6
+          ) {
+            dragRef.current.moved = true;
+          }
+          entity.moveDrag(x, y, 0.016);
+        }
+        setIgnore(false);
+        return;
+      }
+
+      if (menuOpenRef.current) {
+        setIgnore(false);
+        return;
+      }
+
+      const hit = hitTestTopPet(x, y);
+      if (hit) {
+        const size = rendererRef.current.getDisplaySize(hit.profile);
+        hit.notifyHoverMove(x, y, size.height, particlesRef.current);
+        setIgnore(false);
+      } else {
+        setIgnore(true);
+      }
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (stateRef.current.settings.lockedClickThrough) return;
+      if ((e.target as HTMLElement)?.closest('[data-pet-menu="true"]')) return;
+
+      if (menuOpenRef.current) {
+        setMenu(null);
+      }
+
+      const hit = hitTestTopPet(e.clientX, e.clientY);
+      if (!hit) return;
+
+      if (e.button === 2) {
+        const pos = computeMenuPosition(
+          e.clientX,
+          e.clientY,
+          MENU_FALLBACK_W,
+          MENU_FALLBACK_H,
+          window.innerWidth,
+          window.innerHeight
+        );
+        setMenu({
+          petId: hit.profile.id,
+          anchorX: e.clientX,
+          anchorY: e.clientY,
+          x: pos.x,
+          y: pos.y,
+          measured: false,
+        });
+        setIgnore(false);
+        return;
+      }
+
+      if (e.button === 0) {
+        dragRef.current = {
+          petId: hit.profile.id,
+          startX: e.clientX,
+          startY: e.clientY,
+          moved: false,
+        };
+        interactionManagerRef.current.cancelInteractionsFor(hit.profile.id, entitiesRef.current);
+        hit.startDrag(e.clientX, e.clientY);
+        setIgnore(false);
+      }
+    };
+
+    const onMouseUp = () => {
+      if (!dragRef.current) return;
+      const { petId, moved } = dragRef.current;
+      const entity = entitiesRef.current.get(petId);
+      dragRef.current = null;
+      if (entity) {
+        entity.endDrag(particlesRef.current);
+        if (!moved) {
+          entity.poke(particlesRef.current);
+        }
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && menuOpenRef.current) {
+        setMenu(null);
+      }
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const menuPet: PetProfile | undefined = menu
+    ? appState.pets.find((p) => p.id === menu.petId)
+    : undefined;
+
+  useLayoutEffect(() => {
+    if (!menu || !menuPet) return;
+    const el = menuRef.current;
+    if (!el) return;
+
+    const reposition = () => {
+      const rect = el.getBoundingClientRect();
+      const next = computeMenuPosition(
+        menu.anchorX,
+        menu.anchorY,
+        rect.width,
+        rect.height,
+        window.innerWidth,
+        window.innerHeight
+      );
+      setMenu((prev) => {
+        if (!prev) return prev;
+        if (prev.measured && prev.x === next.x && prev.y === next.y) {
+          return prev;
+        }
+        return { ...prev, x: next.x, y: next.y, measured: true };
+      });
+    };
+
+    reposition();
+    window.addEventListener('resize', reposition);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reposition) : null;
+    ro?.observe(el);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      ro?.disconnect();
+    };
+  }, [menu?.petId, menu?.anchorX, menu?.anchorY, menu?.measured, menuPet?.name]);
+
+  return (
+    <div
+      style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: 'transparent' }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />
+
+      {menu && menuPet && (
+        <div
+          ref={menuRef}
+          data-pet-menu="true"
+          style={{
+            position: 'fixed',
+            left: menu.x,
+            top: menu.y,
+            boxSizing: 'border-box',
+            width: 260,
+            maxHeight: 'calc(100vh - 24px)',
+            overflowY: 'auto',
+            padding: 12,
+            borderRadius: 14,
+            background: 'rgba(18, 21, 30, 0.94)',
+            backdropFilter: 'blur(16px)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            boxShadow: '0 18px 42px rgba(0, 0, 0, 0.55)',
+            color: '#f3f4f6',
+            fontSize: 13,
+            zIndex: 9999,
+            visibility: menu.measured ? 'visible' : 'hidden',
+          }}
+          onMouseEnter={() => window.anypet.setIgnoreMouse(false)}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <strong
+              title={menuPet.name}
+              style={{
+                fontSize: 14,
+                color: '#fff',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0,
+                marginRight: 8,
+              }}
+            >
+              {menuPet.name}
+            </strong>
+            <button
+              onClick={() => setMenu(null)}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: '#9ca3af',
+                cursor: 'pointer',
+                fontSize: 14,
+                flexShrink: 0,
+              }}
+            >
+              ✕
+            </button>
+          </div>
+
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#9ca3af', marginBottom: 4 }}>
+              <span>体型缩放</span>
+              <span>{Math.round(menuPet.scale * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0.4}
+              max={2.4}
+              step={0.05}
+              value={menuPet.scale}
+              onChange={(e) => {
+                void window.anypet.patchPet(menuPet.id, { scale: Number(e.target.value) });
+              }}
+              style={{ width: '100%', accentColor: '#ff844b', cursor: 'pointer' }}
+            />
+          </div>
+
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 12, color: '#9ca3af', marginBottom: 5 }}>活泼度</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
+              {LIVELINESS_OPTIONS.map((opt) => {
+                const selected = menuPet.liveliness === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    onClick={() => void window.anypet.patchPet(menuPet.id, { liveliness: opt.value })}
+                    style={{
+                      padding: '5px 0',
+                      borderRadius: 8,
+                      border: selected ? '1px solid #ff844b' : '1px solid rgba(255,255,255,0.1)',
+                      background: selected ? 'rgba(255, 132, 75, 0.22)' : 'rgba(255,255,255,0.05)',
+                      color: selected ? '#ffb18c' : '#d1d5db',
+                      cursor: 'pointer',
+                      fontSize: 12,
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8 }}>
+            <MenuToggle
+              label="👀 点睛成精小眼睛"
+              checked={menuPet.eyes.enabled}
+              onClick={() =>
+                void window.anypet.patchPet(menuPet.id, {
+                  eyes: { ...menuPet.eyes, enabled: !menuPet.eyes.enabled },
+                })
+              }
+            />
+            <MenuToggle
+              label="🏷️ 白色贴纸描边"
+              checked={menuPet.outlineEnabled}
+              onClick={() =>
+                void window.anypet.patchPet(menuPet.id, {
+                  outlineEnabled: !menuPet.outlineEnabled,
+                })
+              }
+            />
+            <MenuToggle
+              label="↔️ 走动自动转向"
+              checked={menuPet.flipOnWalk}
+              onClick={() =>
+                void window.anypet.patchPet(menuPet.id, {
+                  flipOnWalk: !menuPet.flipOnWalk,
+                })
+              }
+            />
+            <MenuToggle
+              label="⚔️ 桌宠自动打闹/贴贴"
+              checked={appState.settings.petInteractionsEnabled ?? true}
+              onClick={() =>
+                void window.anypet.updateSettings({
+                  petInteractionsEnabled: !(appState.settings.petInteractionsEnabled ?? true),
+                })
+              }
+            />
+          </div>
+
+          {appState.pets.filter((p) => p.active).length >= 2 && (
+            <div style={{ marginTop: 8 }}>
+              <button
+                onClick={() => {
+                  interactionManagerRef.current.triggerManualAttack(
+                    menuPet.id,
+                    entitiesRef.current,
+                    (profile) => rendererRef.current.getDisplaySize(profile),
+                    particlesRef.current
+                  );
+                  setMenu(null);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 9,
+                  border: '1px solid rgba(248, 113, 113, 0.55)',
+                  background: 'rgba(239, 68, 68, 0.2)',
+                  color: '#fecaca',
+                  cursor: 'pointer',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                }}
+              >
+                ⚡ 立刻偷袭其他桌宠
+              </button>
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
+            <MenuActionButton
+              label="👯 克隆一只"
+              onClick={() => {
+                void window.anypet.duplicatePet(menuPet.id);
+                setMenu(null);
+              }}
+            />
+            <MenuActionButton
+              label="🎨 编辑造型"
+              onClick={() => {
+                void window.anypet.openStudio(menuPet.clonedFrom ?? menuPet.id);
+                setMenu(null);
+              }}
+            />
+            <MenuActionButton
+              label={menuPet.clonedFrom ? '📥 收回分身' : '📥 收回衣柜'}
+              onClick={() => {
+                void window.anypet.patchPet(menuPet.id, { active: false });
+                setMenu(null);
+              }}
+            />
+            <MenuActionButton
+              label="✨ 造物工坊"
+              highlight
+              onClick={() => {
+                void window.anypet.openStudio();
+                setMenu(null);
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuToggle({
+  label,
+  checked,
+  onClick,
+}: {
+  label: string;
+  checked: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        padding: '6px 8px',
+        borderRadius: 8,
+        border: 'none',
+        background: 'transparent',
+        color: '#e5e7eb',
+        cursor: 'pointer',
+        fontSize: 12.5,
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
+      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+    >
+      <span>{label}</span>
+      <span style={{ color: checked ? '#ff9f6e' : '#6b7280', fontWeight: 600 }}>
+        {checked ? '开' : '关'}
+      </span>
+    </button>
+  );
+}
+
+function MenuActionButton({
+  label,
+  onClick,
+  highlight = false,
+}: {
+  label: string;
+  onClick: () => void;
+  highlight?: boolean;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        padding: '7px 8px',
+        borderRadius: 8,
+        border: highlight ? '1px solid rgba(255, 132, 75, 0.5)' : '1px solid rgba(255,255,255,0.1)',
+        background: highlight ? 'rgba(255, 132, 75, 0.2)' : 'rgba(255,255,255,0.06)',
+        color: highlight ? '#ffc1a4' : '#e5e7eb',
+        cursor: 'pointer',
+        fontSize: 12,
+      }}
+    >
+      {label}
+    </button>
+  );
+}

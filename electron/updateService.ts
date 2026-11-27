@@ -8,9 +8,12 @@ export const GITHUB_OWNER = 'Adkins7';
 export const GITHUB_REPO = 'anypet';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+export const GITHUB_LATEST_WEB = `${GITHUB_RELEASES_PAGE}/latest`;
+export const GITHUB_RAW_PACKAGE_JSON = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/package.json`;
 
 const DOWNLOAD_MIRRORS = ['https://gh-proxy.com/', 'https://ghfast.top/'];
-const CHECK_TIMEOUT_MS = 15_000;
+const CHECK_TIMEOUT_MS = 12_000;
+const API_TIMEOUT_MS = 6_500;
 
 interface GithubReleaseAsset {
   name?: string;
@@ -92,6 +95,220 @@ export class UpdateService {
     return snapshot;
   }
 
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit,
+    timeoutMs: number
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Tier 1: Official GitHub Releases REST API (rich metadata + exact asset size,
+   * but subject to 60 req/hr anonymous IP rate limit on shared proxy nodes).
+   */
+  private async fetchReleaseViaApi(): Promise<{
+    release?: GithubReleaseResponse;
+    notFound?: boolean;
+    error?: string;
+  }> {
+    try {
+      const res = await this.fetchWithTimeout(
+        GITHUB_RELEASES_API,
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': `AnyPet-Desktop/${app.getVersion()}`,
+          },
+        },
+        API_TIMEOUT_MS
+      );
+      if (res.status === 404) {
+        return { notFound: true };
+      }
+      if (!res.ok) {
+        return {
+          error:
+            res.status === 403 || res.status === 429
+              ? `GitHub API 频率受限 (${res.status})`
+              : `GitHub API HTTP ${res.status}`,
+        };
+      }
+      const release = (await res.json()) as GithubReleaseResponse;
+      return { release };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : 'GitHub API 连接失败',
+      };
+    }
+  }
+
+  /**
+   * Tier 2: Direct GitHub web redirect + expanded_assets HTML (ZERO API rate limit;
+   * works reliably behind shared VPN/proxy exit IPs where api.github.com returns 403).
+   */
+  private async fetchReleaseViaWeb(): Promise<{
+    release?: GithubReleaseResponse;
+    notFound?: boolean;
+    error?: string;
+  }> {
+    try {
+      const res = await this.fetchWithTimeout(
+        GITHUB_LATEST_WEB,
+        {
+          redirect: 'follow',
+          headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` },
+        },
+        CHECK_TIMEOUT_MS
+      );
+      if (res.status === 404) {
+        return { notFound: true };
+      }
+      if (!res.ok) {
+        return { error: `GitHub 页面访问失败 (HTTP ${res.status})` };
+      }
+
+      const tagMatch = res.url.match(/\/releases\/tag\/([^/?#]+)/i);
+      if (!tagMatch) {
+        if (res.url.replace(/\/+$/, '').endsWith('/releases')) {
+          return { notFound: true };
+        }
+        return { error: '未能从 GitHub Release 页面解析最新版本号' };
+      }
+      const tag = decodeURIComponent(tagMatch[1]);
+      const assetsUrl = `${GITHUB_RELEASES_PAGE}/expanded_assets/${encodeURIComponent(tag)}`;
+      const assetsRes = await this.fetchWithTimeout(
+        assetsUrl,
+        { headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` } },
+        CHECK_TIMEOUT_MS
+      );
+
+      const assets: GithubReleaseAsset[] = [];
+      if (assetsRes.ok) {
+        const html = await assetsRes.text();
+        const matches = html.match(/releases\/download\/[^"<>\s]+\.exe/gi) ?? [];
+        const seen = new Set<string>();
+        for (const rel of matches) {
+          if (seen.has(rel)) continue;
+          seen.add(rel);
+          const rawFile = rel.split('/').pop() || '';
+          const name = decodeURIComponent(rawFile);
+          assets.push({
+            name,
+            browser_download_url: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/${rel}`,
+          });
+        }
+      }
+
+      return {
+        release: {
+          tag_name: tag,
+          name: `万物桌宠 AnyPet ${tag}`,
+          html_url: res.url,
+          assets,
+        },
+      };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : 'GitHub 网页检查失败',
+      };
+    }
+  }
+
+  /**
+   * Tier 3: Domestic mirror fallback via raw package.json + verified installer HEAD
+   * (works for users in mainland China without VPN when github.com direct access fails).
+   */
+  private async fetchReleaseViaMirror(): Promise<{
+    release?: GithubReleaseResponse;
+    viaMirror?: boolean;
+    error?: string;
+  }> {
+    const candidates = [
+      ...DOWNLOAD_MIRRORS.map((prefix) => ({ url: `${prefix}${GITHUB_RAW_PACKAGE_JSON}`, prefix })),
+      { url: GITHUB_RAW_PACKAGE_JSON, prefix: '' },
+    ];
+
+    let lastError = '国内加速镜像连接失败';
+    for (const item of candidates) {
+      try {
+        const res = await this.fetchWithTimeout(
+          item.url,
+          { headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` } },
+          CHECK_TIMEOUT_MS
+        );
+        if (!res.ok) {
+          lastError = `镜像返回 HTTP ${res.status}`;
+          continue;
+        }
+        const pkg = (await res.json()) as { version?: string };
+        const ver = normalizeVersion(pkg.version || '');
+        if (!ver || ver === '0.0.0') continue;
+
+        const tag = `v${ver}`;
+        const assetCandidates = [
+          `AnyPet-Setup-${ver}.exe`,
+          encodeURIComponent(`万物桌宠 AnyPet-Setup-${ver}.exe`),
+        ];
+
+        const assets: GithubReleaseAsset[] = [];
+        for (const fileName of assetCandidates) {
+          const directUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tag}/${fileName}`;
+          const probeUrl = item.prefix ? `${item.prefix}${directUrl}` : directUrl;
+          try {
+            const head = await this.fetchWithTimeout(
+              probeUrl,
+              {
+                method: 'HEAD',
+                redirect: 'follow',
+                headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` },
+              },
+              8_000
+            );
+            if (head.ok) {
+              const size = Number.parseInt(head.headers.get('content-length') || '0', 10) || 0;
+              assets.push({
+                name: decodeURIComponent(fileName),
+                size,
+                browser_download_url: directUrl,
+              });
+              break;
+            }
+          } catch {
+            // try next candidate filename
+          }
+        }
+
+        if (assets.length === 0) {
+          const fallbackName = `AnyPet-Setup-${ver}.exe`;
+          assets.push({
+            name: fallbackName,
+            browser_download_url: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tag}/${fallbackName}`,
+          });
+        }
+
+        return {
+          viaMirror: Boolean(item.prefix),
+          release: {
+            tag_name: tag,
+            name: `万物桌宠 AnyPet ${tag}`,
+            html_url: `${GITHUB_RELEASES_PAGE}/tag/${tag}`,
+            assets,
+          },
+        };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : lastError;
+      }
+    }
+    return { error: lastError };
+  }
+
   public async checkForUpdates(options?: { silent?: boolean }): Promise<UpdateStatePayload> {
     if (this.state.stage === 'downloading' || this.state.stage === 'installing') {
       return this.getState();
@@ -102,19 +319,14 @@ export class UpdateService {
       this.emit({ stage: 'checking', error: undefined });
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
-
     try {
-      const res = await fetch(GITHUB_RELEASES_API, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': `AnyPet-Desktop/${app.getVersion()}`,
-        },
-        signal: controller.signal,
-      });
+      let release: GithubReleaseResponse | undefined;
+      let usedMirror = false;
+      let lastError = '检查更新失败，请检查网络连接';
 
-      if (res.status === 404) {
+      // Tier 1: GitHub API
+      const apiRes = await this.fetchReleaseViaApi();
+      if (apiRes.notFound) {
         if (silent) return this.getState();
         return this.emit({
           stage: 'up-to-date',
@@ -124,17 +336,45 @@ export class UpdateService {
           error: undefined,
         });
       }
-
-      if (!res.ok) {
-        if (silent) return this.getState();
-        const detail =
-          res.status === 403
-            ? 'GitHub API 访问频率受限 (403)，请稍后再试'
-            : `检查更新失败 (HTTP ${res.status})`;
-        return this.emit({ stage: 'error', error: detail });
+      if (apiRes.release) {
+        release = apiRes.release;
+      } else {
+        if (apiRes.error) lastError = apiRes.error;
+        // Tier 2: Direct GitHub Web Channel (no 60/hr API rate limit)
+        const webRes = await this.fetchReleaseViaWeb();
+        if (webRes.notFound) {
+          if (silent) return this.getState();
+          return this.emit({
+            stage: 'up-to-date',
+            latestVersion: app.getVersion(),
+            releaseNotes: 'GitHub 仓库暂未发布 Release 安装包，当前为本地最新版本。',
+            releaseUrl: GITHUB_RELEASES_PAGE,
+            error: undefined,
+          });
+        }
+        if (webRes.release) {
+          release = webRes.release;
+        } else {
+          if (webRes.error) lastError = webRes.error;
+          // Tier 3: Domestic Mirror Fallback
+          const mirrorRes = await this.fetchReleaseViaMirror();
+          if (mirrorRes.release) {
+            release = mirrorRes.release;
+            usedMirror = Boolean(mirrorRes.viaMirror);
+          } else if (mirrorRes.error) {
+            lastError = mirrorRes.error;
+          }
+        }
       }
 
-      const release = (await res.json()) as GithubReleaseResponse;
+      if (!release) {
+        if (silent) return this.getState();
+        return this.emit({
+          stage: 'error',
+          error: `检查更新失败（直连与国内镜像均未连通）：${lastError}`,
+        });
+      }
+
       const latestVersion = normalizeVersion(release.tag_name || release.name || '');
       const currentVersion = app.getVersion();
       const asset = pickWindowsInstallerAsset(release.assets);
@@ -150,6 +390,7 @@ export class UpdateService {
           releaseNotes: release.body?.trim() || '',
           publishedAt: release.published_at,
           releaseUrl,
+          useMirror: usedMirror || this.state.useMirror,
           error: undefined,
         });
       }
@@ -164,6 +405,7 @@ export class UpdateService {
       const existingPath = path.join(app.getPath('temp'), 'anypet-updates', safeFileName);
       if (
         asset?.size &&
+        asset.size > 0 &&
         fs.existsSync(existingPath) &&
         fs.statSync(existingPath).size === asset.size
       ) {
@@ -180,6 +422,7 @@ export class UpdateService {
           percent: 100,
           bytesPerSecond: 0,
           downloadedPath: existingPath,
+          useMirror: usedMirror || this.state.useMirror,
           error: undefined,
         });
       }
@@ -197,6 +440,7 @@ export class UpdateService {
         percent: 0,
         bytesPerSecond: 0,
         downloadedPath: undefined,
+        useMirror: usedMirror || this.state.useMirror,
         error: asset
           ? undefined
           : '已检测到新版本，但该 Release 尚未附带 Windows (.exe) 安装包',
@@ -205,13 +449,11 @@ export class UpdateService {
       if (silent) return this.getState();
       const msg =
         err instanceof Error && err.name === 'AbortError'
-          ? '连接 GitHub 超时，请检查网络后重试'
+          ? '连接更新源超时，请检查网络后重试'
           : err instanceof Error
           ? `检查更新失败：${err.message}`
           : '检查更新失败，请检查网络连接';
       return this.emit({ stage: 'error', error: msg });
-    } finally {
-      clearTimeout(timer);
     }
   }
 

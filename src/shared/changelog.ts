@@ -60,6 +60,10 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       },
       {
         type: 'improve',
+        text: '检查更新新增三级自动兜底（API → GitHub 网页免限流通道 → 国内加速镜像），彻底解决共享代理 IP 触发 403 限流与国内直连超时问题',
+      },
+      {
+        type: 'improve',
         text: '定时提醒升级为 1 秒精准调度并支持保存后立即生效，同步新增 Windows 原生系统通知兜底，不再漏看提醒',
       },
       {

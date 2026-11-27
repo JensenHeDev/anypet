@@ -1,6 +1,49 @@
-# 万物桌宠 AnyPet
+<div align="center">
 
-> 上传任意照片，秒变 **2.5D 果冻物理桌面宠物** — 支持本地离线 AI 抠图、AI 一键生成 4 动作多姿态精灵图、趣味对话气泡与自定义定时提醒、多桌宠偷袭打闹与贴贴互动、`.anypet` 宠物分享包，以及应用内一键自动更新。
+<img src="./docs/assets/anypet-social-preview.png" alt="万物桌宠 AnyPet — 2.5D 果冻物理桌面宠物" width="100%" />
+
+<h1>万物桌宠 AnyPet</h1>
+
+<p>
+  <a href="https://github.com/JensenHeDev/anypet/releases/latest">
+    <img src="https://img.shields.io/github/v/release/JensenHeDev/anypet?style=for-the-badge&color=00c8ff&label=Latest" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/JensenHeDev/anypet/releases">
+    <img src="https://img.shields.io/github/downloads/JensenHeDev/anypet/total?style=for-the-badge&color=ff7b47&label=Downloads" alt="Downloads" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38bdf8?style=for-the-badge&logo=windows" alt="Windows 10/11" />
+  <a href="https://github.com/JensenHeDev/anypet/stargazers">
+    <img src="https://img.shields.io/github/stars/JensenHeDev/anypet?style=for-the-badge&color=a78bfa&label=Stars" alt="GitHub Stars" />
+  </a>
+</p>
+
+<p>
+  <strong>上传任意照片，秒变 2.5D 果冻物理桌面宠物</strong><br />
+  本地离线 AI 抠图 · AI 4 姿态精灵图与 4 大画风 · 24 条带果冻物理 · 多宠偷袭贴贴 · 1 秒精准提醒 · 老板键一键收纳
+</p>
+
+<p>
+  <a href="https://github.com/JensenHeDev/anypet/releases/latest"><strong>⬇️ 下载最新 Windows 安装包</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#-全景功能一览"><strong>🖼️ 全景功能宣传图</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#-使用方法"><strong>📖 快速上手</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#-技术说明文档"><strong>🛠️ 技术架构</strong></a>
+</p>
+
+</div>
+
+---
+
+## 🖼️ 全景功能一览
+
+<div align="center">
+  <a href="./docs/assets/anypet-promo-poster.jpg">
+    <img src="./docs/assets/anypet-promo-poster.jpg" alt="万物桌宠 AnyPet 全景功能宣传图" width="92%" />
+  </a>
+  <p><sub>点击图片查看超清原图 · 完整涵盖 8 大核心能力、交互手势与技术架构</sub></p>
+</div>
 
 ---
 
@@ -24,7 +67,7 @@
 ### 1. 安装与运行
 
 #### 方式一：直接安装 Windows 安装包（推荐）
-1. 前往 [GitHub Releases](https://github.com/Adkins7/anypet/releases) 下载最新版 `万物桌宠 AnyPet-Setup-1.3.1.exe` 并安装（或本地运行 `npm run dist` 后在 `release/` 目录获取）。
+1. 前往 [GitHub Releases](https://github.com/JensenHeDev/anypet/releases) 下载最新版 `万物桌宠 AnyPet-Setup-1.3.1.exe` 并安装（或本地运行 `npm run dist` 后在 `release/` 目录获取）。
 2. 启动后即可在桌面看到桌宠，系统托盘会出现 AnyPet 图标；后续新版本可在软件顶栏版本号处点击打开「关于与检查更新」一键升级（也可开启「自动下载更新」在后台自动拉取安装包），升级重启后会自动弹出本次更新日志。
 
 #### 方式二：源码开发 / 本地构建

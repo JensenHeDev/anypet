@@ -23,17 +23,19 @@ import type {
   AiCartoonSettings,
   AiCartoonStyleId,
   AutoImportPayload,
+  CartoonOutputMode,
   CartoonStyleId,
   EyeAccessoryConfig,
   EyeStyle,
   Liveliness,
+  PetPoseKey,
+  PetPoseSprites,
   PetProfile,
 } from '../shared/types';
 import { JellyRenderer } from '../stage/JellyRenderer';
 import { PetEntity } from '../stage/PetEntity';
 import { ParticleSystem } from '../stage/ParticleSystem';
 import { runAiBackgroundRemoval } from './bgRemoval';
-import { applyLocalComicFilter } from './cartoonFilter';
 import {
   drawImageToWorkingCanvas,
   fileOrBlobToDataUrl,
@@ -44,6 +46,7 @@ import {
   NormalizedSpriteResult,
   trimAndNormalizeCanvas,
 } from './imageUtils';
+import { PET_POSE_META, sliceAndNormalizeSpriteSheet } from './spriteSheetUtils';
 
 type CutoutMode = 'ai' | 'wand' | 'original';
 type ActiveToolMode = CutoutMode | 'cartoon';
@@ -131,15 +134,33 @@ function getProviderPreset(id?: AiCartoonProviderId): ProviderPreset {
 const CARTOON_STYLE_OPTIONS: Array<{
   id: CartoonStyleId;
   label: string;
-  tag: string;
   desc: string;
 }> = [
-  { id: 'local_comic', label: '离线漫画贴纸', tag: '免Key', desc: '本地色块+描边滤镜' },
-  { id: 'chibi_sticker', label: 'Q版贴纸', tag: 'AI', desc: '二头身全身贴纸风' },
-  { id: 'clay_toy', label: '黏土手办', tag: 'AI', desc: '盲盒3D磨砂手办感' },
-  { id: 'anime_cute', label: '日漫萌系', tag: 'AI', desc: '二次元赛璐璐Q版' },
-  { id: 'pixel_sprite', label: '像素小人', tag: 'AI', desc: '复古像素游戏精灵' },
+  { id: 'chibi_sticker', label: 'Q版贴纸', desc: '2D 粗描边扁平贴纸' },
+  { id: 'clay_toy', label: '黏土手办', desc: '3D 盲盒磨砂软陶感' },
+  { id: 'anime_cute', label: '日漫萌系', desc: '二次元赛璐璐 Q 版' },
+  { id: 'pixel_sprite', label: '像素小人', desc: '16-bit 复古像素精灵' },
 ];
+
+interface AppliedCartoonInfo {
+  styleId: CartoonStyleId | 'imported_sheet';
+  outputMode: CartoonOutputMode;
+  label: string;
+  cacheKey?: string;
+}
+
+interface CachedCartoonResult {
+  styleId: CartoonStyleId;
+  outputMode: CartoonOutputMode;
+  label: string;
+  poseCanvases?: Record<PetPoseKey, HTMLCanvasElement>;
+  poseDataUrls?: Required<PetPoseSprites>;
+  width?: number;
+  height?: number;
+  singleSourceCanvas?: HTMLCanvasElement;
+  singleWorkCanvas?: HTMLCanvasElement;
+  singleCutoutMode?: CutoutMode;
+}
 
 function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   const copy = document.createElement('canvas');
@@ -147,6 +168,34 @@ function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   copy.height = src.height;
   copy.getContext('2d', { willReadFrequently: true })?.drawImage(src, 0, 0);
   return copy;
+}
+
+/**
+ * Exports the immutable original photo canvas as a clean opaque white-background JPEG
+ * for AI image-to-image APIs so transparent PNGs never turn into dark/corrupted halos.
+ */
+function canvasToAiInputDataUrl(src: HTMLCanvasElement): string {
+  if (!hasExistingTransparency(src)) {
+    return src.toDataURL('image/jpeg', 0.92);
+  }
+  const flat = document.createElement('canvas');
+  flat.width = src.width;
+  flat.height = src.height;
+  const ctx = flat.getContext('2d');
+  if (!ctx) return src.toDataURL('image/png');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, flat.width, flat.height);
+  ctx.drawImage(src, 0, 0);
+  return flat.toDataURL('image/jpeg', 0.92);
+}
+
+/**
+ * Compact persisted representation of the original uploaded photo for PetProfile.
+ */
+function canvasToStoredOriginalDataUrl(src: HTMLCanvasElement): string {
+  return hasExistingTransparency(src)
+    ? src.toDataURL('image/png')
+    : src.toDataURL('image/jpeg', 0.88);
 }
 
 function extractAlphaMask(canvas: HTMLCanvasElement): {
@@ -265,7 +314,14 @@ export default function CutoutEditor({
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const [showApiConfig, setShowApiConfig] = useState(false);
-  const [cartoonAppliedLabel, setCartoonAppliedLabel] = useState<string | null>(null);
+  const [cartoonOutputMode, setCartoonOutputMode] = useState<CartoonOutputMode>('sprite_sheet');
+  const [appliedCartoon, setAppliedCartoon] = useState<AppliedCartoonInfo | null>(null);
+  const [originalThumbUrl, setOriginalThumbUrl] = useState<string | null>(null);
+  const [isLegacyPetWithoutOriginal, setIsLegacyPetWithoutOriginal] = useState(false);
+  const [cachedCartoonKeys, setCachedCartoonKeys] = useState<string[]>([]);
+  const [poseSprites, setPoseSprites] = useState<PetPoseSprites | null>(null);
+  const [selectedPose, setSelectedPose] = useState<PetPoseKey>('idle');
+  const [previewDemoPose, setPreviewDemoPose] = useState<PetPoseKey>('idle');
   const initialProvider = getProviderPreset(aiCartoonSettings?.provider);
   const [providerInput, setProviderInput] = useState<AiCartoonProviderId>(initialProvider.id);
   const [apiKeyInput, setApiKeyInput] = useState(aiCartoonSettings?.apiKey ?? '');
@@ -288,8 +344,11 @@ export default function CutoutEditor({
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Immutable anchor for the user's original uploaded photo (NEVER mutated by AI styles or cutout edits)
   const originalPhotoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const originalPhotoKeyRef = useRef<string>('');
+  const originalPhotoDataUrlRef = useRef<string | null>(null);
+  const cartoonCacheRef = useRef<Map<string, CachedCartoonResult>>(new Map());
   const sourceKeyRef = useRef<string>('orig');
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -305,8 +364,15 @@ export default function CutoutEditor({
   const processingLockRef = useRef(false);
   const activeToolModeRef = useRef<ActiveToolMode>('original');
   const cutoutModeRef = useRef<CutoutMode>('original');
+  const appliedCartoonRef = useRef<AppliedCartoonInfo | null>(null);
+  const poseCanvasesRef = useRef<Partial<Record<PetPoseKey, HTMLCanvasElement>>>({});
+  const selectedPoseRef = useRef<PetPoseKey>('idle');
+  const hasPoseSpritesRef = useRef(false);
   activeToolModeRef.current = activeToolMode;
   cutoutModeRef.current = cutoutMode;
+  appliedCartoonRef.current = appliedCartoon;
+  selectedPoseRef.current = selectedPose;
+  hasPoseSpritesRef.current = !!poseSprites;
   const [aiCachedForCurrent, setAiCachedForCurrent] = useState(false);
 
   // Live 2.5D Preview state
@@ -363,9 +429,15 @@ export default function CutoutEditor({
   const refreshAiCachedFlag = () => {
     const key = sourceKeyRef.current;
     const hasDirect = !!cacheBySourceRef.current[key]?.ai;
-    const hasSharedMask =
-      (key === 'orig' || key === 'local_comic') && !!sharedPhotoAiMaskRef.current;
+    const hasSharedMask = key === 'orig' && !!sharedPhotoAiMaskRef.current;
     setAiCachedForCurrent(hasDirect || hasSharedMask);
+  };
+
+  const getCartoonCacheKey = (styleId: CartoonStyleId, outputMode: CartoonOutputMode): string =>
+    `${originalPhotoKeyRef.current}::${outputMode}::${styleId}`;
+
+  const syncCachedCartoonKeys = () => {
+    setCachedCartoonKeys(Array.from(cartoonCacheRef.current.keys()));
   };
 
   const updateCurrentModeCache = (mode: CutoutMode = cutoutModeRef.current) => {
@@ -373,8 +445,7 @@ export default function CutoutEditor({
     if (!work) return;
     getSourceCache()[mode] = cloneCanvas(work);
     if (mode === 'ai') {
-      const key = sourceKeyRef.current;
-      if (key === 'orig' || key === 'local_comic') {
+      if (sourceKeyRef.current === 'orig') {
         const mask = extractAlphaMask(work);
         if (mask) {
           sharedPhotoAiMaskRef.current = mask;
@@ -383,13 +454,22 @@ export default function CutoutEditor({
       }
       refreshAiCachedFlag();
     }
+    // Keep single-image AI cartoon cache synchronized with manual brush touch-ups
+    const currentApplied = appliedCartoonRef.current;
+    if (currentApplied?.cacheKey && currentApplied.outputMode === 'single') {
+      const cached = cartoonCacheRef.current.get(currentApplied.cacheKey);
+      if (cached) {
+        cached.singleWorkCanvas = cloneCanvas(work);
+        cached.singleCutoutMode = mode;
+      }
+    }
   };
 
   const applyCutoutMode = async (
     mode: CutoutMode,
     tol = wandTolerance,
     seeds?: Array<{ x: number; y: number }>,
-    options?: { forceRecompute?: boolean; bypassLock?: boolean }
+    options?: { forceRecompute?: boolean; bypassLock?: boolean; bypassIdempotent?: boolean }
   ): Promise<NormalizedSpriteResult | null> => {
     const src = sourceCanvasRef.current;
     if (!src) return null;
@@ -400,6 +480,7 @@ export default function CutoutEditor({
     // Idempotent guard: already showing this exact mode & no recompute requested
     if (
       !forceRecompute &&
+      !options?.bypassIdempotent &&
       activeToolModeRef.current === mode &&
       cutoutModeRef.current === mode &&
       workCanvasRef.current
@@ -424,11 +505,11 @@ export default function CutoutEditor({
       return syncNormalizedPreview();
     }
 
-    // Reuse shared AI alpha mask between original photo & offline comic filter (same silhouette)
+    // Reuse session-cached AI alpha mask for original photo
     if (
       !forceRecompute &&
       mode === 'ai' &&
-      (sourceKeyRef.current === 'orig' || sourceKeyRef.current === 'local_comic') &&
+      sourceKeyRef.current === 'orig' &&
       sharedPhotoAiMaskRef.current
     ) {
       const reconstructed = applyAlphaMaskToCanvas(src, sharedPhotoAiMaskRef.current);
@@ -474,7 +555,7 @@ export default function CutoutEditor({
       });
       workCanvasRef.current = aiCanvas;
       currentCache.ai = cloneCanvas(aiCanvas);
-      if (sourceKeyRef.current === 'orig' || sourceKeyRef.current === 'local_comic') {
+      if (sourceKeyRef.current === 'orig') {
         const mask = extractAlphaMask(aiCanvas);
         if (mask) {
           sharedPhotoAiMaskRef.current = mask;
@@ -506,6 +587,41 @@ export default function CutoutEditor({
     }
   };
 
+  /**
+   * Top-bar cutout buttons (保留原图 / AI 智能抠图 / 纯色秒抠) ALWAYS operate on the
+   * immutable original photo and cleanly exit multi-pose/cartoon view without discarding
+   * the in-session AI style cache.
+   */
+  const handleSwitchToOriginalCutoutMode = async (mode: CutoutMode) => {
+    if (processingLockRef.current) return;
+    const orig = originalPhotoCanvasRef.current;
+    if (!orig) return;
+
+    const wasCartoonOrPoses =
+      sourceKeyRef.current !== 'orig' ||
+      hasPoseSpritesRef.current ||
+      !!appliedCartoonRef.current;
+
+    if (wasCartoonOrPoses) {
+      sourceKeyRef.current = 'orig';
+      sourceCanvasRef.current = cloneCanvas(orig);
+      poseCanvasesRef.current = {};
+      setPoseSprites(null);
+      hasPoseSpritesRef.current = false;
+      setSelectedPose('idle');
+      selectedPoseRef.current = 'idle';
+      setPreviewDemoPose('idle');
+      setAppliedCartoon(null);
+      appliedCartoonRef.current = null;
+      refreshAiCachedFlag();
+    }
+
+    await applyCutoutMode(mode, wandTolerance, undefined, {
+      forceRecompute: false,
+      bypassIdempotent: wasCartoonOrPoses,
+    });
+  };
+
   const ingestDataUrl = async (
     dataUrl: string,
     suggestedName?: string,
@@ -515,15 +631,30 @@ export default function CutoutEditor({
     setErrorMsg(null);
     const img = await loadImageElement(dataUrl);
     const srcCanvas = drawImageToWorkingCanvas(img, 768);
-    const photoKey = fingerprintDataUrl(dataUrl);
+    const storedOriginalUrl = canvasToStoredOriginalDataUrl(srcCanvas);
+    const photoKey = fingerprintDataUrl(storedOriginalUrl);
+
     originalPhotoKeyRef.current = photoKey;
-    sourceKeyRef.current = 'orig';
     originalPhotoCanvasRef.current = cloneCanvas(srcCanvas);
+    originalPhotoDataUrlRef.current = storedOriginalUrl;
+    setOriginalThumbUrl(storedOriginalUrl);
+    setIsLegacyPetWithoutOriginal(false);
+
+    sourceKeyRef.current = 'orig';
     sourceCanvasRef.current = srcCanvas;
     cacheBySourceRef.current = {};
+    cartoonCacheRef.current.clear();
+    setCachedCartoonKeys([]);
     sharedPhotoAiMaskRef.current = sessionAiMaskCache.get(photoKey) ?? null;
+    poseCanvasesRef.current = {};
+    setPoseSprites(null);
+    hasPoseSpritesRef.current = false;
+    setSelectedPose('idle');
+    selectedPoseRef.current = 'idle';
+    setPreviewDemoPose('idle');
     undoStackRef.current = [];
-    setCartoonAppliedLabel(null);
+    setAppliedCartoon(null);
+    appliedCartoonRef.current = null;
     setBrushTool('none');
     setHasImage(true);
     refreshAiCachedFlag();
@@ -532,7 +663,9 @@ export default function CutoutEditor({
     }
 
     if (options?.autoAiCutout && !hasExistingTransparency(srcCanvas)) {
-      return applyCutoutMode('ai', wandTolerance, undefined, { forceRecompute: !sharedPhotoAiMaskRef.current });
+      return applyCutoutMode('ai', wandTolerance, undefined, {
+        forceRecompute: !sharedPhotoAiMaskRef.current,
+      });
     }
     return applyCutoutMode('original', wandTolerance, undefined, { forceRecompute: true });
   };
@@ -560,6 +693,7 @@ export default function CutoutEditor({
             id: `pet-photo-${Date.now()}`,
             name: autoImport.name || '我的新桌宠',
             imageDataUrl: norm.dataUrl,
+            originalImageDataUrl: originalPhotoDataUrlRef.current ?? undefined,
             width: norm.width,
             height: norm.height,
             scale: 0.72,
@@ -599,18 +733,99 @@ export default function CutoutEditor({
     setFlipOnWalk(editingPet.flipOnWalk);
     setEyes({ ...editingPet.eyes });
     void (async () => {
-      const img = await loadImageElement(editingPet.imageDataUrl);
-      const src = drawImageToWorkingCanvas(img, 768);
-      const photoKey = fingerprintDataUrl(editingPet.imageDataUrl);
+      const hasSavedOriginal = !!editingPet.originalImageDataUrl;
+      const origImg = await loadImageElement(
+        editingPet.originalImageDataUrl || editingPet.imageDataUrl
+      );
+      const origCanvas = drawImageToWorkingCanvas(origImg, 768);
+      const storedOriginalUrl =
+        editingPet.originalImageDataUrl || canvasToStoredOriginalDataUrl(origCanvas);
+      const photoKey = fingerprintDataUrl(storedOriginalUrl);
+
       originalPhotoKeyRef.current = photoKey;
+      originalPhotoCanvasRef.current = cloneCanvas(origCanvas);
+      originalPhotoDataUrlRef.current = hasSavedOriginal ? storedOriginalUrl : null;
+      setOriginalThumbUrl(storedOriginalUrl);
+      setIsLegacyPetWithoutOriginal(!hasSavedOriginal);
+
       sourceKeyRef.current = 'orig';
-      originalPhotoCanvasRef.current = cloneCanvas(src);
-      sourceCanvasRef.current = src;
+      sourceCanvasRef.current = cloneCanvas(origCanvas);
       cacheBySourceRef.current = {};
+      cartoonCacheRef.current.clear();
+      setCachedCartoonKeys([]);
       sharedPhotoAiMaskRef.current = sessionAiMaskCache.get(photoKey) ?? null;
-      setCartoonAppliedLabel(null);
+      poseCanvasesRef.current = {};
+
+      if (editingPet.poses && Object.keys(editingPet.poses).length >= 2) {
+        const loadedCanvases: Partial<Record<PetPoseKey, HTMLCanvasElement>> = {};
+        for (const meta of PET_POSE_META) {
+          const url = editingPet.poses[meta.key];
+          if (!url) continue;
+          const poseImg = await loadImageElement(url);
+          loadedCanvases[meta.key] = drawImageToWorkingCanvas(poseImg, 512);
+        }
+        poseCanvasesRef.current = loadedCanvases;
+        setPoseSprites({ ...editingPet.poses });
+        hasPoseSpritesRef.current = true;
+        setSelectedPose('idle');
+        selectedPoseRef.current = 'idle';
+        setPreviewDemoPose('idle');
+        const info: AppliedCartoonInfo = {
+          styleId: 'imported_sheet',
+          outputMode: 'sprite_sheet',
+          label: '多姿态精灵图',
+        };
+        setAppliedCartoon(info);
+        appliedCartoonRef.current = info;
+        const idleCanvas = loadedCanvases.idle ?? origCanvas;
+        sourceKeyRef.current = 'imported_sheet';
+        sourceCanvasRef.current = cloneCanvas(idleCanvas);
+        workCanvasRef.current = cloneCanvas(idleCanvas);
+        setHasImage(true);
+        setCutoutMode('original');
+        setActiveToolMode('cartoon');
+        cutoutModeRef.current = 'original';
+        activeToolModeRef.current = 'cartoon';
+        renderEditorCanvas();
+        setNormalizedSprite({
+          dataUrl: editingPet.poses.idle || editingPet.imageDataUrl,
+          width: editingPet.width,
+          height: editingPet.height,
+        });
+        refreshAiCachedFlag();
+        return;
+      }
+
+      setPoseSprites(null);
+      hasPoseSpritesRef.current = false;
+      setSelectedPose('idle');
+      selectedPoseRef.current = 'idle';
+      setPreviewDemoPose('idle');
+      setAppliedCartoon(null);
+      appliedCartoonRef.current = null;
       setHasImage(true);
       refreshAiCachedFlag();
+
+      // If saved pet has a distinct processed/cartoon single sprite, display it while keeping originalPhotoCanvasRef clean!
+      if (hasSavedOriginal && editingPet.imageDataUrl !== editingPet.originalImageDataUrl) {
+        const spriteImg = await loadImageElement(editingPet.imageDataUrl);
+        const spriteCanvas = drawImageToWorkingCanvas(spriteImg, 768);
+        sourceKeyRef.current = 'saved_sprite';
+        sourceCanvasRef.current = cloneCanvas(spriteCanvas);
+        workCanvasRef.current = cloneCanvas(spriteCanvas);
+        setCutoutMode('original');
+        setActiveToolMode('original');
+        cutoutModeRef.current = 'original';
+        activeToolModeRef.current = 'original';
+        renderEditorCanvas();
+        setNormalizedSprite({
+          dataUrl: editingPet.imageDataUrl,
+          width: editingPet.width,
+          height: editingPet.height,
+        });
+        return;
+      }
+
       await applyCutoutMode('original', wandTolerance, undefined, { forceRecompute: true });
     })();
   }, [editingPet?.id]);
@@ -658,6 +873,7 @@ export default function CutoutEditor({
         outlineEnabled,
         flipOnWalk: false,
         eyes,
+        poses: poseSprites ?? undefined,
         active: true,
         createdAt: Date.now(),
       }
@@ -678,6 +894,7 @@ export default function CutoutEditor({
   }, [
     liveProfile?.imageDataUrl,
     liveProfile?.outlineEnabled,
+    liveProfile?.poses,
     liveProfile?.eyes.enabled,
     liveProfile?.eyes.centerX,
     liveProfile?.eyes.centerY,
@@ -757,15 +974,58 @@ export default function CutoutEditor({
     if (undoStackRef.current.length > 18) undoStackRef.current.shift();
   };
 
+  const syncEditedPoseFrame = () => {
+    if (!hasPoseSpritesRef.current) return false;
+    const work = workCanvasRef.current;
+    if (!work) return false;
+    const key = selectedPoseRef.current;
+    poseCanvasesRef.current[key] = cloneCanvas(work);
+    const nextUrl = work.toDataURL('image/png');
+    setPoseSprites((prev) => (prev ? { ...prev, [key]: nextUrl } : prev));
+    if (key === 'idle') {
+      setNormalizedSprite({ dataUrl: nextUrl, width: work.width, height: work.height });
+    }
+    // Keep cached 4-pose entry synced with manual brush edits
+    const currentApplied = appliedCartoonRef.current;
+    if (currentApplied?.cacheKey && currentApplied.outputMode === 'sprite_sheet') {
+      const cached = cartoonCacheRef.current.get(currentApplied.cacheKey);
+      if (cached?.poseCanvases && cached?.poseDataUrls) {
+        cached.poseCanvases[key] = cloneCanvas(work);
+        cached.poseDataUrls[key] = nextUrl;
+      }
+    }
+    return true;
+  };
+
+  const handleSetPreviewDemo = (poseKey: PetPoseKey) => {
+    setPreviewDemoPose(poseKey);
+    previewEntityRef.current?.applyPreviewDemoState(poseKey, previewParticlesRef.current);
+  };
+
+  const handleSelectPose = (poseKey: PetPoseKey) => {
+    if (processingLockRef.current) return;
+    const targetCanvas = poseCanvasesRef.current[poseKey];
+    if (!targetCanvas) return;
+    setSelectedPose(poseKey);
+    selectedPoseRef.current = poseKey;
+    sourceCanvasRef.current = cloneCanvas(targetCanvas);
+    workCanvasRef.current = cloneCanvas(targetCanvas);
+    undoStackRef.current = [];
+    renderEditorCanvas();
+    handleSetPreviewDemo(poseKey);
+  };
+
   const handleUndo = () => {
     const work = workCanvasRef.current;
     const ctx = work?.getContext('2d');
     const prev = undoStackRef.current.pop();
     if (!work || !ctx || !prev) return;
     ctx.putImageData(prev, 0, 0);
-    updateCurrentModeCache();
     renderEditorCanvas();
-    syncNormalizedPreview();
+    if (!syncEditedPoseFrame()) {
+      updateCurrentModeCache();
+      syncNormalizedPreview();
+    }
   };
 
   const applyBrushAt = (clientX: number, clientY: number) => {
@@ -830,8 +1090,10 @@ export default function CutoutEditor({
   const handleEditorMouseUp = () => {
     if (paintingRef.current) {
       paintingRef.current = false;
-      updateCurrentModeCache();
-      syncNormalizedPreview();
+      if (!syncEditedPoseFrame()) {
+        updateCurrentModeCache();
+        syncNormalizedPreview();
+      }
     }
   };
 
@@ -851,12 +1113,20 @@ export default function CutoutEditor({
     setEyes((prev) => ({ ...prev, centerX: nx, centerY: ny }));
   };
 
-  const handleDeploy = async () => {
+  const handleDeploy = async (saveAsNew = false) => {
     if (!normalizedSprite) return;
+    const isUpdatingExisting = !!editingPet && !saveAsNew;
+    const persistedOriginal =
+      !isLegacyPetWithoutOriginal && originalPhotoDataUrlRef.current
+        ? originalPhotoDataUrlRef.current
+        : undefined;
     const profile: PetProfile = {
-      id: editingPet?.id ?? `pet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: isUpdatingExisting
+        ? editingPet!.id
+        : `pet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: petName.trim() || '我的新桌宠',
-      imageDataUrl: normalizedSprite.dataUrl,
+      imageDataUrl: poseSprites?.idle || normalizedSprite.dataUrl,
+      originalImageDataUrl: persistedOriginal,
       width: normalizedSprite.width,
       height: normalizedSprite.height,
       scale,
@@ -864,8 +1134,9 @@ export default function CutoutEditor({
       outlineEnabled,
       flipOnWalk,
       eyes,
+      poses: poseSprites ? { ...poseSprites } : undefined,
       active: true,
-      createdAt: editingPet?.createdAt ?? Date.now(),
+      createdAt: isUpdatingExisting ? editingPet!.createdAt : Date.now(),
     };
     await window.anypet.upsertPet(profile);
     onSaved();
@@ -881,6 +1152,11 @@ export default function CutoutEditor({
     if (processingLockRef.current) return;
     originalPhotoCanvasRef.current = null;
     originalPhotoKeyRef.current = '';
+    originalPhotoDataUrlRef.current = null;
+    setOriginalThumbUrl(null);
+    setIsLegacyPetWithoutOriginal(false);
+    cartoonCacheRef.current.clear();
+    setCachedCartoonKeys([]);
     sourceKeyRef.current = 'orig';
     sourceCanvasRef.current = null;
     workCanvasRef.current = null;
@@ -904,7 +1180,14 @@ export default function CutoutEditor({
     cutoutModeRef.current = 'original';
     activeToolModeRef.current = 'original';
     setAiCachedForCurrent(false);
-    setCartoonAppliedLabel(null);
+    poseCanvasesRef.current = {};
+    setPoseSprites(null);
+    hasPoseSpritesRef.current = false;
+    setSelectedPose('idle');
+    selectedPoseRef.current = 'idle';
+    setPreviewDemoPose('idle');
+    setAppliedCartoon(null);
+    appliedCartoonRef.current = null;
     setShowApiConfig(false);
     if (!editingPet) {
       setPetName('我的新桌宠');
@@ -915,14 +1198,9 @@ export default function CutoutEditor({
     if (processingLockRef.current) return;
     const orig = originalPhotoCanvasRef.current;
     if (!orig) return;
-    sourceKeyRef.current = 'orig';
-    sourceCanvasRef.current = cloneCanvas(orig);
-    setCartoonAppliedLabel(null);
-    setErrorMsg(null);
-    refreshAiCachedFlag();
-    // Restore original photo cleanly while PRESERVING its cached AI cutout result!
+    // Restore original photo cleanly while PRESERVING both AI cutout cache & AI style cache!
     const preferredMode: CutoutMode = cacheBySourceRef.current.orig?.ai ? 'ai' : 'original';
-    await applyCutoutMode(preferredMode, wandTolerance, undefined, { forceRecompute: false });
+    await handleSwitchToOriginalCutoutMode(preferredMode);
   };
 
   const activeProviderPreset = getProviderPreset(providerInput);
@@ -948,61 +1226,112 @@ export default function CutoutEditor({
     return nextConfig;
   };
 
-  const handleApplyCartoonStyle = async (styleId: CartoonStyleId) => {
+  const applyCachedCartoonResult = (cached: CachedCartoonResult, cacheKey: string) => {
+    setErrorMsg(null);
+    setCartoonOutputMode(cached.outputMode);
+    if (
+      cached.outputMode === 'sprite_sheet' &&
+      cached.poseCanvases &&
+      cached.poseDataUrls &&
+      cached.width &&
+      cached.height
+    ) {
+      const clonedCanvases: Record<PetPoseKey, HTMLCanvasElement> = {
+        idle: cloneCanvas(cached.poseCanvases.idle),
+        walk: cloneCanvas(cached.poseCanvases.walk),
+        sleep: cloneCanvas(cached.poseCanvases.sleep),
+        happy: cloneCanvas(cached.poseCanvases.happy),
+      };
+      poseCanvasesRef.current = clonedCanvases;
+      setPoseSprites({ ...cached.poseDataUrls });
+      hasPoseSpritesRef.current = true;
+      setSelectedPose('idle');
+      selectedPoseRef.current = 'idle';
+      sourceKeyRef.current = `ai_sheet:${cached.styleId}`;
+      sourceCanvasRef.current = cloneCanvas(clonedCanvases.idle);
+      workCanvasRef.current = cloneCanvas(clonedCanvases.idle);
+      undoStackRef.current = [];
+      setCutoutMode('original');
+      cutoutModeRef.current = 'original';
+      setActiveToolMode('cartoon');
+      activeToolModeRef.current = 'cartoon';
+      const info: AppliedCartoonInfo = {
+        styleId: cached.styleId,
+        outputMode: 'sprite_sheet',
+        label: `${cached.label} · 4姿态`,
+        cacheKey,
+      };
+      setAppliedCartoon(info);
+      appliedCartoonRef.current = info;
+      renderEditorCanvas();
+      setNormalizedSprite({
+        dataUrl: cached.poseDataUrls.idle,
+        width: cached.width,
+        height: cached.height,
+      });
+      refreshAiCachedFlag();
+      setTimeout(() => {
+        setPreviewDemoPose('walk');
+        previewEntityRef.current?.applyPreviewDemoState('walk', previewParticlesRef.current);
+      }, 60);
+      return;
+    }
+
+    if (cached.singleSourceCanvas && cached.singleWorkCanvas) {
+      poseCanvasesRef.current = {};
+      setPoseSprites(null);
+      hasPoseSpritesRef.current = false;
+      setSelectedPose('idle');
+      selectedPoseRef.current = 'idle';
+      setPreviewDemoPose('idle');
+      sourceKeyRef.current = `ai_cartoon:${cached.styleId}`;
+      sourceCanvasRef.current = cloneCanvas(cached.singleSourceCanvas);
+      workCanvasRef.current = cloneCanvas(cached.singleWorkCanvas);
+      const mode = cached.singleCutoutMode ?? 'original';
+      getSourceCache()[mode] = cloneCanvas(cached.singleWorkCanvas);
+      undoStackRef.current = [];
+      setCutoutMode(mode);
+      cutoutModeRef.current = mode;
+      setActiveToolMode('cartoon');
+      activeToolModeRef.current = 'cartoon';
+      const info: AppliedCartoonInfo = {
+        styleId: cached.styleId,
+        outputMode: 'single',
+        label: cached.label,
+        cacheKey,
+      };
+      setAppliedCartoon(info);
+      appliedCartoonRef.current = info;
+      renderEditorCanvas();
+      refreshAiCachedFlag();
+      syncNormalizedPreview();
+    }
+  };
+
+  const handleApplyCartoonStyle = async (
+    styleId: CartoonStyleId,
+    options?: { forceRegenerate?: boolean }
+  ) => {
     if (processingLockRef.current) return;
+    // ALWAYS read from the immutable original photo anchor — NEVER from sourceCanvasRef or workCanvasRef!
     const orig = originalPhotoCanvasRef.current;
     if (!orig) return;
     setErrorMsg(null);
 
-    if (styleId === 'local_comic') {
-      const filtered = applyLocalComicFilter(orig);
-      sourceKeyRef.current = 'local_comic';
-      sourceCanvasRef.current = filtered;
-      setCartoonAppliedLabel('离线漫画贴纸');
-      refreshAiCachedFlag();
-
-      const localCache = getSourceCache('local_comic');
-
-      // Prefer reusing shared AI mask or current cutout mask so we NEVER re-run AI cutout!
-      const currentWork = workCanvasRef.current;
-      const maskToReuse =
-        sharedPhotoAiMaskRef.current ??
-        (currentWork &&
-        currentWork.width === filtered.width &&
-        currentWork.height === filtered.height &&
-        hasExistingTransparency(currentWork)
-          ? extractAlphaMask(currentWork)
-          : null);
-
-      if (maskToReuse) {
-        const masked = applyAlphaMaskToCanvas(filtered, maskToReuse);
-        if (masked) {
-          workCanvasRef.current = masked;
-          const targetMode: CutoutMode = sharedPhotoAiMaskRef.current ? 'ai' : cutoutModeRef.current;
-          localCache[targetMode] = cloneCanvas(masked);
-          setCutoutMode(targetMode);
-          cutoutModeRef.current = targetMode;
-          setActiveToolMode('cartoon');
-          activeToolModeRef.current = 'cartoon';
-          undoStackRef.current = [];
-          renderEditorCanvas();
-          syncNormalizedPreview();
-          return;
-        }
+    const cacheKey = getCartoonCacheKey(styleId, cartoonOutputMode);
+    if (!options?.forceRegenerate) {
+      const hit = cartoonCacheRef.current.get(cacheKey);
+      if (hit) {
+        applyCachedCartoonResult(hit, cacheKey);
+        return;
       }
-
-      const targetMode = hasExistingTransparency(filtered) ? 'original' : cutoutModeRef.current;
-      await applyCutoutMode(targetMode, wandTolerance, undefined, { forceRecompute: false });
-      setActiveToolMode('cartoon');
-      activeToolModeRef.current = 'cartoon';
-      return;
     }
 
     const effectiveKey = (apiKeyInput || aiCartoonSettings?.apiKey || '').trim();
     if (!effectiveKey) {
       setShowApiConfig(true);
       setErrorMsg(
-        `填写「${activeProviderPreset.label}」API Key 并保存后即可使用 AI Q 版全身重绘；未配置时可先点击「离线漫画贴纸」免费体验。`
+        `请先填写「${activeProviderPreset.label}」API Key 并保存，即可使用 AI 卡通重绘与 4 姿态精灵图。`
       );
       return;
     }
@@ -1022,21 +1351,25 @@ export default function CutoutEditor({
 
     const styleOpt = CARTOON_STYLE_OPTIONS.find((s) => s.id === styleId);
     const styleLabel = styleOpt?.label ?? 'AI 卡通';
-    const inputDataUrl = hasExistingTransparency(orig)
-      ? orig.toDataURL('image/png')
-      : orig.toDataURL('image/jpeg', 0.9);
+    const isSpriteSheet = cartoonOutputMode === 'sprite_sheet';
+    const inputDataUrl = canvasToAiInputDataUrl(orig);
 
     processingLockRef.current = true;
-    setProcessingText(`正在用 AI 重绘「${styleLabel}」全身 Q 版桌宠...`);
-    setProcessingProgress(0.18);
+    setProcessingText(
+      isSpriteSheet
+        ? `正在基于原照片生成「${styleLabel}」2×2 多姿态精灵图...`
+        : `正在基于原照片重绘「${styleLabel}」全身 Q 版桌宠...`
+    );
+    setProcessingProgress(0.16);
     const timer = window.setInterval(() => {
-      setProcessingProgress((prev) => (prev < 0.88 ? Math.min(0.88, prev + 0.04) : prev));
+      setProcessingProgress((prev) => (prev < 0.8 ? Math.min(0.8, prev + 0.04) : prev));
     }, 900);
 
     try {
       const res = await window.anypet.cartoonizeImage({
         imageDataUrl: inputDataUrl,
         style: styleId as AiCartoonStyleId,
+        outputMode: cartoonOutputMode,
       });
 
       if (!res.ok || !res.imageDataUrl) {
@@ -1044,31 +1377,121 @@ export default function CutoutEditor({
         return;
       }
 
+      if (isSpriteSheet) {
+        const sliced = await sliceAndNormalizeSpriteSheet(res.imageDataUrl, (label, ratio) => {
+          setProcessingText(label);
+          setProcessingProgress(ratio);
+        });
+
+        const cachedEntry: CachedCartoonResult = {
+          styleId,
+          outputMode: 'sprite_sheet',
+          label: styleLabel,
+          poseCanvases: {
+            idle: cloneCanvas(sliced.canvases.idle),
+            walk: cloneCanvas(sliced.canvases.walk),
+            sleep: cloneCanvas(sliced.canvases.sleep),
+            happy: cloneCanvas(sliced.canvases.happy),
+          },
+          poseDataUrls: { ...sliced.dataUrls },
+          width: sliced.width,
+          height: sliced.height,
+        };
+        cartoonCacheRef.current.set(cacheKey, cachedEntry);
+        syncCachedCartoonKeys();
+
+        poseCanvasesRef.current = sliced.canvases;
+        setPoseSprites(sliced.dataUrls);
+        hasPoseSpritesRef.current = true;
+        setSelectedPose('idle');
+        selectedPoseRef.current = 'idle';
+        sourceKeyRef.current = `ai_sheet:${styleId}:${Date.now()}`;
+        sourceCanvasRef.current = cloneCanvas(sliced.canvases.idle);
+        workCanvasRef.current = cloneCanvas(sliced.canvases.idle);
+        undoStackRef.current = [];
+        setCutoutMode('original');
+        cutoutModeRef.current = 'original';
+        setActiveToolMode('cartoon');
+        activeToolModeRef.current = 'cartoon';
+        const info: AppliedCartoonInfo = {
+          styleId,
+          outputMode: 'sprite_sheet',
+          label: `${styleLabel} · 4姿态`,
+          cacheKey,
+        };
+        setAppliedCartoon(info);
+        appliedCartoonRef.current = info;
+        renderEditorCanvas();
+        setNormalizedSprite({
+          dataUrl: sliced.dataUrls.idle,
+          width: sliced.width,
+          height: sliced.height,
+        });
+        refreshAiCachedFlag();
+        // Auto-demo walking animation in right-hand preview so user sees it alive immediately
+        setTimeout(() => {
+          setPreviewDemoPose('walk');
+          previewEntityRef.current?.applyPreviewDemoState('walk', previewParticlesRef.current);
+        }, 80);
+        return;
+      }
+
       setProcessingText('正在自动抠出卡通桌宠主体...');
       setProcessingProgress(0.92);
+
+      poseCanvasesRef.current = {};
+      setPoseSprites(null);
+      hasPoseSpritesRef.current = false;
+      setSelectedPose('idle');
+      selectedPoseRef.current = 'idle';
+      setPreviewDemoPose('idle');
 
       const img = await loadImageElement(res.imageDataUrl);
       const newSrc = drawImageToWorkingCanvas(img, 768);
       sourceKeyRef.current = `ai_cartoon:${styleId}:${Date.now()}`;
       sourceCanvasRef.current = newSrc;
-      setCartoonAppliedLabel(styleLabel);
 
+      let chosenMode: CutoutMode = 'original';
       if (hasExistingTransparency(newSrc)) {
+        chosenMode = 'original';
         await applyCutoutMode('original', wandTolerance, undefined, {
           forceRecompute: true,
           bypassLock: true,
         });
       } else if (hasUniformLightBackground(newSrc)) {
+        chosenMode = 'wand';
         await applyCutoutMode('wand', 34, undefined, {
           forceRecompute: true,
           bypassLock: true,
         });
       } else {
+        chosenMode = 'ai';
         await applyCutoutMode('ai', wandTolerance, undefined, {
           forceRecompute: true,
           bypassLock: true,
         });
       }
+
+      if (workCanvasRef.current) {
+        cartoonCacheRef.current.set(cacheKey, {
+          styleId,
+          outputMode: 'single',
+          label: styleLabel,
+          singleSourceCanvas: cloneCanvas(newSrc),
+          singleWorkCanvas: cloneCanvas(workCanvasRef.current),
+          singleCutoutMode: chosenMode,
+        });
+        syncCachedCartoonKeys();
+      }
+
+      const info: AppliedCartoonInfo = {
+        styleId,
+        outputMode: 'single',
+        label: styleLabel,
+        cacheKey,
+      };
+      setAppliedCartoon(info);
+      appliedCartoonRef.current = info;
       setActiveToolMode('cartoon');
       activeToolModeRef.current = 'cartoon';
     } catch (err) {
@@ -1107,34 +1530,34 @@ export default function CutoutEditor({
             ? '2px dashed #ff844b'
             : '1px solid rgba(255,255,255,0.09)',
           borderRadius: 16,
-          padding: 16,
+          padding: 13,
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
+          gap: 9,
           minHeight: 0,
           overflowY: 'auto',
         }}
       >
         {/* Top toolbar */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
             <label
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 6,
-                padding: '7px 12px',
-                borderRadius: 10,
+                gap: 5,
+                padding: '6px 11px',
+                borderRadius: 9,
                 background: '#ff844b',
                 color: '#111319',
                 fontWeight: 700,
-                fontSize: 13,
+                fontSize: 12.5,
                 cursor: isBusy ? 'not-allowed' : 'pointer',
                 opacity: isBusy ? 0.55 : 1,
                 pointerEvents: isBusy ? 'none' : 'auto',
               }}
             >
-              <ImagePlus size={15} />
+              <ImagePlus size={14} />
               上传照片
               <input
                 ref={fileInputRef}
@@ -1156,27 +1579,27 @@ export default function CutoutEditor({
                   active={activeToolMode === 'original'}
                   disabled={isBusy}
                   label="保留原图"
-                  onClick={() => void applyCutoutMode('original')}
+                  onClick={() => void handleSwitchToOriginalCutoutMode('original')}
                 />
                 <ModePill
                   active={activeToolMode === 'ai'}
                   disabled={isBusy}
-                  icon={<Sparkles size={14} />}
+                  icon={<Sparkles size={13} />}
                   label={aiCachedForCurrent ? 'AI 智能抠图 ✓' : 'AI 智能抠图'}
-                  onClick={() => void applyCutoutMode('ai')}
+                  onClick={() => void handleSwitchToOriginalCutoutMode('ai')}
                 />
                 <ModePill
                   active={activeToolMode === 'wand'}
                   disabled={isBusy}
-                  icon={<Wand2 size={14} />}
+                  icon={<Wand2 size={13} />}
                   label="纯色秒抠"
-                  onClick={() => void applyCutoutMode('wand')}
+                  onClick={() => void handleSwitchToOriginalCutoutMode('wand')}
                 />
                 <ModePill
                   active={activeToolMode === 'cartoon'}
                   disabled={isBusy}
-                  icon={<Palette size={14} />}
-                  label="转卡通桌宠"
+                  icon={<Palette size={13} />}
+                  label={appliedCartoon ? `转卡通 · ${appliedCartoon.label.split(' · ')[0]}` : '转卡通桌宠'}
                   onClick={() => {
                     if (processingLockRef.current) return;
                     setErrorMsg(null);
@@ -1184,50 +1607,11 @@ export default function CutoutEditor({
                     activeToolModeRef.current = 'cartoon';
                   }}
                 />
-                {cartoonAppliedLabel && (
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      padding: '4px 8px',
-                      borderRadius: 99,
-                      background: 'rgba(168, 85, 247, 0.16)',
-                      border: '1px solid rgba(192, 132, 252, 0.32)',
-                      color: '#e9d5ff',
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                    }}
-                  >
-                    已应用：{cartoonAppliedLabel}
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      title="还原为上传的原照片"
-                      onClick={() => void handleRestoreOriginalPhoto()}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 2,
-                        padding: '1px 6px',
-                        borderRadius: 99,
-                        border: 'none',
-                        background: 'rgba(255,255,255,0.12)',
-                        color: '#f8fafc',
-                        fontSize: 11,
-                        cursor: isBusy ? 'not-allowed' : 'pointer',
-                      }}
-                    >
-                      <Undo2 size={11} />
-                      还原
-                    </button>
-                  </span>
-                )}
               </>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
             {hasImage && (
               <button
                 type="button"
@@ -1237,8 +1621,8 @@ export default function CutoutEditor({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 5,
-                  padding: '6px 10px',
+                  gap: 4,
+                  padding: '5px 9px',
                   borderRadius: 8,
                   border: '1px solid rgba(248, 113, 113, 0.35)',
                   background: 'rgba(239, 68, 68, 0.12)',
@@ -1249,17 +1633,21 @@ export default function CutoutEditor({
                   fontWeight: 600,
                 }}
               >
-                <Trash2 size={13} />
-                清空图片
+                <Trash2 size={12} />
+                清空
               </button>
             )}
 
             {editingPet && (
               <button
+                type="button"
                 disabled={isBusy}
-                onClick={onCancelEdit}
+                onClick={() => {
+                  handleClearImage();
+                  onCancelEdit();
+                }}
                 style={{
-                  padding: '6px 10px',
+                  padding: '5px 9px',
                   borderRadius: 8,
                   border: '1px solid rgba(255,255,255,0.14)',
                   background: 'transparent',
@@ -1279,40 +1667,111 @@ export default function CutoutEditor({
         {hasImage && showCartoonPanel && (
           <div
             style={{
-              padding: '10px 12px',
+              padding: '9px 11px',
               borderRadius: 12,
               background: 'rgba(255, 132, 75, 0.07)',
               border: '1px solid rgba(255, 132, 75, 0.25)',
               display: 'flex',
               flexDirection: 'column',
-              gap: 9,
+              gap: 8,
+              flexShrink: 0,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: '#ffd3bd' }}>
                   ✨ 照片人物转卡通桌宠
                 </span>
-                <span
-                  style={{
-                    fontSize: 11,
-                    padding: '2px 7px',
-                    borderRadius: 99,
-                    background: (apiKeyInput || aiCartoonSettings?.apiKey || '').trim()
-                      ? 'rgba(34, 197, 94, 0.16)'
-                      : 'rgba(255, 255, 255, 0.08)',
-                    color: (apiKeyInput || aiCartoonSettings?.apiKey || '').trim()
-                      ? '#86efac'
-                      : '#94a3b8',
-                  }}
-                >
-                  {(apiKeyInput || aiCartoonSettings?.apiKey || '').trim()
-                    ? `${activeProviderPreset.shortLabel} · 已就绪`
-                    : '未配 Key · 离线可用'}
-                </span>
+                {(apiKeyInput || aiCartoonSettings?.apiKey || '').trim() ? (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: '2px 7px',
+                      borderRadius: 99,
+                      background: 'rgba(34, 197, 94, 0.16)',
+                      color: '#86efac',
+                    }}
+                  >
+                    {activeProviderPreset.shortLabel} · 已就绪
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowApiConfig(true)}
+                    style={{
+                      fontSize: 11,
+                      padding: '2px 8px',
+                      borderRadius: 99,
+                      border: '1px solid rgba(251, 191, 36, 0.35)',
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      color: '#fcd34d',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                    }}
+                  >
+                    未配置 Key · 去设置
+                  </button>
+                )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {originalThumbUrl && (
+                  <div
+                    title={
+                      isLegacyPetWithoutOriginal
+                        ? '该宠物由旧版保存，未保留上传原照；当前将使用宠物图作为参考，可点击“换原照”重新上传'
+                        : '所有 AI 风格均锁定基于此最初上传的原照片生成，绝不二次加工'
+                    }
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '2px 7px 2px 3px',
+                      borderRadius: 8,
+                      background: isLegacyPetWithoutOriginal
+                        ? 'rgba(245, 158, 11, 0.12)'
+                        : 'rgba(15, 23, 42, 0.55)',
+                      border: isLegacyPetWithoutOriginal
+                        ? '1px solid rgba(245, 158, 11, 0.35)'
+                        : '1px solid rgba(134, 239, 172, 0.25)',
+                      fontSize: 11,
+                      color: isLegacyPetWithoutOriginal ? '#fcd34d' : '#cbd5e1',
+                    }}
+                  >
+                    <img
+                      src={originalThumbUrl}
+                      alt="参考原图"
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 5,
+                        objectFit: 'cover',
+                        background: '#0f172a',
+                      }}
+                    />
+                    <span>{isLegacyPetWithoutOriginal ? '旧档无原照' : '基准：原照片'}</span>
+                    {isLegacyPetWithoutOriginal && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => fileInputRef.current?.click()}
+                        style={{
+                          padding: '1px 5px',
+                          borderRadius: 5,
+                          border: 'none',
+                          background: 'rgba(255, 132, 75, 0.25)',
+                          color: '#ffd3bd',
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          cursor: isBusy ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        换原照
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowApiConfig((v) => !v)}
@@ -1337,27 +1796,145 @@ export default function CutoutEditor({
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              {/* Output mode selector + applied actions */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <div style={{ display: 'inline-flex', gap: 4, padding: 3, borderRadius: 9, background: 'rgba(0,0,0,0.28)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setCartoonOutputMode('sprite_sheet')}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 6,
+                      border: 'none',
+                      background:
+                        cartoonOutputMode === 'sprite_sheet'
+                          ? 'rgba(255, 132, 75, 0.28)'
+                          : 'transparent',
+                      color: cartoonOutputMode === 'sprite_sheet' ? '#ffd3bd' : '#94a3b8',
+                      fontSize: 11.5,
+                      fontWeight: cartoonOutputMode === 'sprite_sheet' ? 700 : 500,
+                      cursor: isBusy ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    🎬 多姿态精灵图 (4动作 · 推荐)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setCartoonOutputMode('single')}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 6,
+                      border: 'none',
+                      background:
+                        cartoonOutputMode === 'single'
+                          ? 'rgba(255, 132, 75, 0.28)'
+                          : 'transparent',
+                      color: cartoonOutputMode === 'single' ? '#ffd3bd' : '#94a3b8',
+                      fontSize: 11.5,
+                      fontWeight: cartoonOutputMode === 'single' ? 700 : 500,
+                      cursor: isBusy ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    🖼️ 单图贴纸
+                  </button>
+                </div>
+
+                {appliedCartoon ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    {appliedCartoon.styleId !== 'imported_sheet' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        title="基于原照片重新生成当前风格"
+                        onClick={() =>
+                          void handleApplyCartoonStyle(appliedCartoon.styleId as CartoonStyleId, {
+                            forceRegenerate: true,
+                          })
+                        }
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          padding: '3px 8px',
+                          borderRadius: 7,
+                          border: '1px solid rgba(255, 132, 75, 0.35)',
+                          background: 'rgba(255, 132, 75, 0.14)',
+                          color: '#ffd3bd',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: isBusy ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        <RefreshCw size={11} />
+                        重新生成
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      title="还原为上传的原照片（保留已生成的风格缓存）"
+                      onClick={() => void handleRestoreOriginalPhoto()}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        padding: '3px 8px',
+                        borderRadius: 7,
+                        border: '1px solid rgba(255,255,255,0.14)',
+                        background: 'rgba(255,255,255,0.06)',
+                        color: '#e2e8f0',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: isBusy ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      <Undo2 size={11} />
+                      还原原图
+                    </button>
+                  </div>
+                ) : (
+                  <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                    {cartoonOutputMode === 'sprite_sheet'
+                      ? '1次生成 待机/行走/睡觉/互动 四宫格并自动切分对齐'
+                      : '生成单张全身 Q 版静态贴纸'}
+                  </span>
+                )}
+              </div>
+
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
                   gap: 6,
                 }}
               >
                 {CARTOON_STYLE_OPTIONS.map((opt) => {
-                  const isActive = cartoonAppliedLabel === opt.label;
+                  const styleCacheKey = getCartoonCacheKey(opt.id, cartoonOutputMode);
+                  const isCached = cachedCartoonKeys.includes(styleCacheKey);
+                  const isActive =
+                    appliedCartoon?.styleId === opt.id &&
+                    appliedCartoon?.outputMode === cartoonOutputMode;
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       disabled={isBusy}
+                      title={
+                        isCached
+                          ? `已缓存「${opt.label}」，点击可零费用秒切`
+                          : `基于原照片用 AI 生成「${opt.label}」`
+                      }
                       onClick={() => void handleApplyCartoonStyle(opt.id)}
                       style={{
                         padding: '7px 8px',
                         borderRadius: 9,
                         border: isActive
                           ? '1px solid #ff844b'
+                          : isCached
+                          ? '1px solid rgba(134, 239, 172, 0.35)'
                           : '1px solid rgba(255,255,255,0.11)',
                         background: isActive ? 'rgba(255, 132, 75, 0.22)' : 'rgba(0,0,0,0.24)',
                         color: '#f1f5f9',
@@ -1378,15 +1955,28 @@ export default function CutoutEditor({
                             fontSize: 10,
                             padding: '1px 5px',
                             borderRadius: 99,
-                            background: opt.tag === '免Key' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 132, 75, 0.2)',
-                            color: opt.tag === '免Key' ? '#7dd3fc' : '#ffb18c',
+                            background: isCached
+                              ? 'rgba(34, 197, 94, 0.2)'
+                              : 'rgba(255, 132, 75, 0.2)',
+                            color: isCached ? '#86efac' : '#ffb18c',
                             fontWeight: 700,
+                            flexShrink: 0,
                           }}
                         >
-                          {opt.tag}
+                          {isCached ? '✓ 已缓存' : 'AI'}
                         </span>
                       </div>
-                      <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{opt.desc}</span>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          color: '#94a3b8',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {opt.desc}
+                      </span>
                     </button>
                   );
                 })}
@@ -1529,6 +2119,97 @@ export default function CutoutEditor({
           </div>
         )}
 
+        {/* Multi-pose 4-frame selector strip */}
+        {hasImage && poseSprites && (
+          <div
+            style={{
+              flexShrink: 0,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+              gap: 8,
+              padding: 8,
+              borderRadius: 11,
+              background: 'rgba(168, 85, 247, 0.08)',
+              border: '1px solid rgba(192, 132, 252, 0.24)',
+            }}
+          >
+            {PET_POSE_META.map((meta) => {
+              const thumbUrl = poseSprites[meta.key];
+              const isSelected = selectedPose === meta.key;
+              return (
+                <button
+                  key={meta.key}
+                  type="button"
+                  disabled={isBusy || !thumbUrl}
+                  onClick={() => handleSelectPose(meta.key)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 9,
+                    border: isSelected
+                      ? '1px solid #ff844b'
+                      : '1px solid rgba(255,255,255,0.1)',
+                    background: isSelected
+                      ? 'rgba(255, 132, 75, 0.2)'
+                      : 'rgba(13, 15, 22, 0.45)',
+                    color: '#f1f5f9',
+                    cursor: isBusy ? 'not-allowed' : 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 7,
+                      background: 'rgba(255,255,255,0.06)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={meta.label}
+                        style={{ maxWidth: '92%', maxHeight: '92%', objectFit: 'contain' }}
+                      />
+                    ) : (
+                      <span>{meta.emoji}</span>
+                    )}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: isSelected ? '#ffd3bd' : '#f1f5f9',
+                      }}
+                    >
+                      {meta.emoji} {meta.label}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: '#94a3b8',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {meta.hint}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Checkerboard cutout canvas area */}
         <div
           style={{
@@ -1627,7 +2308,7 @@ export default function CutoutEditor({
           overflowY: 'auto',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <span style={{ fontWeight: 700, fontSize: 14, color: '#f8fafc' }}>
             2.5D 果冻动态预览
           </span>
@@ -1635,6 +2316,37 @@ export default function CutoutEditor({
             {eyes.enabled ? '拖动宠物可调整眼睛位置' : '点击宠物可测试 Q 弹回弹'}
           </span>
         </div>
+
+        {poseSprites && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
+            {PET_POSE_META.map((meta) => {
+              const active = previewDemoPose === meta.key;
+              return (
+                <button
+                  key={meta.key}
+                  type="button"
+                  onClick={() => handleSetPreviewDemo(meta.key)}
+                  style={{
+                    padding: '5px 4px',
+                    borderRadius: 8,
+                    border: active
+                      ? '1px solid #ff844b'
+                      : '1px solid rgba(255,255,255,0.1)',
+                    background: active
+                      ? 'rgba(255, 132, 75, 0.22)'
+                      : 'rgba(255,255,255,0.04)',
+                    color: active ? '#ffd3bd' : '#cbd5e1',
+                    fontSize: 11.5,
+                    fontWeight: active ? 700 : 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {meta.emoji} 试看{meta.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div
           style={{
@@ -1867,33 +2579,58 @@ export default function CutoutEditor({
           </div>
         </div>
 
-        <button
-          disabled={!normalizedSprite || isBusy}
-          onClick={() => void handleDeploy()}
-          style={{
-            marginTop: 'auto',
-            padding: '12px 16px',
-            borderRadius: 12,
-            border: 'none',
-            background:
-              normalizedSprite && !isBusy
-                ? 'linear-gradient(135deg, #ff844b, #ff5e62)'
-                : 'rgba(255,255,255,0.08)',
-            color: normalizedSprite && !isBusy ? '#fff' : '#64748b',
-            fontWeight: 700,
-            fontSize: 14.5,
-            cursor: normalizedSprite && !isBusy ? 'pointer' : 'not-allowed',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-            boxShadow:
-              normalizedSprite && !isBusy ? '0 10px 24px rgba(255, 108, 75, 0.35)' : 'none',
-          }}
-        >
-          <Rocket size={17} />
-          {editingPet ? '保存修改并同步到桌面' : '唤醒并投放到桌面！'}
-        </button>
+        <div style={{ marginTop: 'auto', display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            disabled={!normalizedSprite || isBusy}
+            onClick={() => void handleDeploy(false)}
+            style={{
+              flex: 1,
+              padding: '12px 14px',
+              borderRadius: 12,
+              border: 'none',
+              background:
+                normalizedSprite && !isBusy
+                  ? 'linear-gradient(135deg, #ff844b, #ff5e62)'
+                  : 'rgba(255,255,255,0.08)',
+              color: normalizedSprite && !isBusy ? '#fff' : '#64748b',
+              fontWeight: 700,
+              fontSize: 14,
+              cursor: normalizedSprite && !isBusy ? 'pointer' : 'not-allowed',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              boxShadow:
+                normalizedSprite && !isBusy ? '0 10px 24px rgba(255, 108, 75, 0.35)' : 'none',
+            }}
+          >
+            <Rocket size={17} />
+            {editingPet ? '保存修改并同步到桌面' : '唤醒并投放到桌面！'}
+          </button>
+
+          {editingPet && (
+            <button
+              type="button"
+              disabled={!normalizedSprite || isBusy}
+              title="保留原宠物，把当前造型额外保存为一只新桌宠"
+              onClick={() => void handleDeploy(true)}
+              style={{
+                padding: '12px 13px',
+                borderRadius: 12,
+                border: '1px solid rgba(255, 132, 75, 0.4)',
+                background: 'rgba(255, 132, 75, 0.14)',
+                color: normalizedSprite && !isBusy ? '#ffd3bd' : '#64748b',
+                fontWeight: 700,
+                fontSize: 13,
+                cursor: normalizedSprite && !isBusy ? 'pointer' : 'not-allowed',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              另存为新宠物
+            </button>
+          )}
+        </div>
       </div>
 
       {/* API Settings Modal */}

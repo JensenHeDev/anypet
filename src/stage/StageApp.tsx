@@ -1,6 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { AppStatePayload, Liveliness, PetProfile } from '../shared/types';
-import { JellyRenderer } from './JellyRenderer';
+import type {
+  AppStatePayload,
+  Liveliness,
+  PetProfile,
+  StageBubblePayload,
+} from '../shared/types';
+import { JellyRenderer, type PetBehaviorState } from './JellyRenderer';
 import { ParticleSystem } from './ParticleSystem';
 import { PetEntity } from './PetEntity';
 import { PetInteractionManager } from './PetInteractionManager';
@@ -13,6 +18,27 @@ interface ContextMenuState {
   x: number;
   y: number;
   measured: boolean;
+}
+
+interface ActiveBubble {
+  id: string;
+  petId: string;
+  text: string;
+  tone: 'normal' | 'reminder';
+  expiresAt: number;
+}
+
+const BUBBLE_LINES = {
+  poke: ['别戳啦，好痒！', '嘿嘿，找我玩吗？', '干嘛戳我呀~', 'Q 弹认证！'],
+  throw: ['哇啊啊飞起来啦！', '高空兜风！', '轻点放我下来嘛~', '呜哇晕乎乎~'],
+  petted: ['呼噜呼噜好舒服~', '再多摸摸头嘛~', '最喜欢主人啦 ❤️', '开心到起飞~'],
+  attack: ['看招！偷袭！', '吃我一记贴贴撞！', '冲鸭！'],
+  knocked: ['哎哟！谁撞我！', '哇啊飞出去啦！', '哼，记仇了！'],
+  nuzzle: ['贴贴一下~', '好朋友蹭蹭！'],
+};
+
+function pickRandomLine(list: string[]): string {
+  return list[Math.floor(Math.random() * list.length)] ?? list[0];
 }
 
 const MENU_MARGIN = 12;
@@ -71,6 +97,78 @@ export default function StageApp() {
   menuOpenRef.current = menu !== null;
   const needsFullClearRef = useRef(true);
 
+  const [bubbles, setBubbles] = useState<ActiveBubble[]>([]);
+  const bubblesRef = useRef<ActiveBubble[]>([]);
+  bubblesRef.current = bubbles;
+  const bubbleDomRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const bubbleCooldownRef = useRef<Map<string, number>>(new Map());
+  const prevPetStateRef = useRef<Map<string, PetBehaviorState>>(new Map());
+  const triggeredDailyKeysRef = useRef<Set<string>>(new Set());
+  const intervalTrackerRef = useRef<Map<string, { lastAt: number; intervalMinutes: number }>>(
+    new Map()
+  );
+
+  const dismissBubble = (bubbleId: string) => {
+    setBubbles((prev) => prev.filter((b) => b.id !== bubbleId));
+  };
+
+  const showBubbleForPet = (
+    petId: string,
+    text: string,
+    options?: {
+      durationMs?: number;
+      tone?: 'normal' | 'reminder';
+      bypassCooldown?: boolean;
+      hopAndChime?: boolean;
+    }
+  ) => {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+    const entity = entitiesRef.current.get(petId);
+    if (!entity) return;
+
+    const tone = options?.tone ?? 'normal';
+    const now = Date.now();
+    if (!options?.bypassCooldown && tone === 'normal') {
+      const lastAt = bubbleCooldownRef.current.get(petId) ?? 0;
+      if (now - lastAt < 2600) return;
+      bubbleCooldownRef.current.set(petId, now);
+    }
+
+    const durationMs = options?.durationMs ?? (tone === 'reminder' ? 8500 : 2500);
+    const id = `bubble-${petId}-${now}-${Math.random().toString(36).slice(2, 5)}`;
+
+    if (options?.hopAndChime) {
+      soundEffects.playChime();
+      entity.poke(particlesRef.current);
+    }
+
+    setBubbles((prev) => [
+      ...prev.filter((b) => b.petId !== petId),
+      { id, petId, text: cleanText, tone, expiresAt: now + durationMs },
+    ]);
+
+    window.setTimeout(() => {
+      setBubbles((prev) => prev.filter((b) => b.id !== id));
+    }, durationMs);
+  };
+
+  const triggerStageBubble = (payload: StageBubblePayload) => {
+    const entities = Array.from(entitiesRef.current.values());
+    if (entities.length === 0) return;
+    const target =
+      (payload.petId && entitiesRef.current.get(payload.petId)) ||
+      entities[Math.floor(Math.random() * entities.length)];
+    if (!target) return;
+    const tone = payload.tone ?? 'reminder';
+    showBubbleForPet(target.profile.id, payload.text, {
+      durationMs: payload.durationMs ?? (tone === 'reminder' ? 8500 : 3000),
+      tone,
+      bypassCooldown: true,
+      hopAndChime: tone === 'reminder',
+    });
+  };
+
   const cursorRef = useRef({ x: -9999, y: -9999 });
   const dragRef = useRef<{
     petId: string;
@@ -94,9 +192,11 @@ export default function StageApp() {
     for (const id of entitiesRef.current.keys()) {
       if (!activeIds.has(id)) {
         entitiesRef.current.delete(id);
+        prevPetStateRef.current.delete(id);
         needsFullClearRef.current = true;
       }
     }
+    setBubbles((prev) => prev.filter((b) => activeIds.has(b.petId)));
     rendererRef.current.pruneCache(activeIds);
 
     const movementMode = nextState.settings.movementMode ?? 'roam';
@@ -142,12 +242,81 @@ export default function StageApp() {
       list.forEach((e, i) => e.summonToCenter(i, list.length));
     });
 
+    const offBubble = window.anypet.onStageBubble((payload) => {
+      triggerStageBubble(payload);
+    });
+
     return () => {
       mounted = false;
       offState();
       offSpawn();
       offSummon();
+      offBubble();
     };
+  }, []);
+
+  // Custom daily & interval reminder scheduler (runs continuously while stage is alive)
+  useEffect(() => {
+    const checkReminders = () => {
+      const reminders = stateRef.current.settings.reminders ?? [];
+      const activeIds = new Set<string>();
+      const now = new Date();
+      const nowMs = now.getTime();
+      const hasActivePets = entitiesRef.current.size > 0;
+
+      const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}`;
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
+        2,
+        '0'
+      )}`;
+      const dayOfWeek = now.getDay(); // 0=Sun..6=Sat
+      const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+
+      for (const rule of reminders) {
+        if (!rule.enabled || !rule.message.trim()) continue;
+        activeIds.add(rule.id);
+
+        if (rule.kind === 'daily') {
+          if (!rule.time || rule.time !== hhmm) continue;
+          if (rule.weekdaysOnly && !isWeekday) continue;
+          const fireKey = `${rule.id}:${dateKey}:${hhmm}`;
+          if (triggeredDailyKeysRef.current.has(fireKey)) continue;
+          triggeredDailyKeysRef.current.add(fireKey);
+          if (triggeredDailyKeysRef.current.size > 60) {
+            const oldest = triggeredDailyKeysRef.current.values().next().value;
+            if (oldest) triggeredDailyKeysRef.current.delete(oldest);
+          }
+          if (hasActivePets) {
+            triggerStageBubble({ text: rule.message, tone: 'reminder', durationMs: 8500 });
+          }
+        } else if (rule.kind === 'interval') {
+          const mins = Math.max(1, Math.min(480, Math.round(rule.intervalMinutes ?? 45)));
+          const prev = intervalTrackerRef.current.get(rule.id);
+          if (!prev || prev.intervalMinutes !== mins) {
+            intervalTrackerRef.current.set(rule.id, { lastAt: nowMs, intervalMinutes: mins });
+            continue;
+          }
+          if (nowMs - prev.lastAt >= mins * 60_000) {
+            prev.lastAt = nowMs;
+            if (hasActivePets) {
+              triggerStageBubble({ text: rule.message, tone: 'reminder', durationMs: 8500 });
+            }
+          }
+        }
+      }
+
+      // Clean up disabled/deleted interval trackers so re-enabling starts fresh
+      for (const id of intervalTrackerRef.current.keys()) {
+        if (!activeIds.has(id)) {
+          intervalTrackerRef.current.delete(id);
+        }
+      }
+    };
+
+    const timer = window.setInterval(checkReminders, 10_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -190,7 +359,10 @@ export default function StageApp() {
       const entities = entitiesRef.current;
       const particles = particlesRef.current;
       let isHighActivity =
-        dragRef.current !== null || particles.hasParticles() || needsFullClearRef.current;
+        dragRef.current !== null ||
+        particles.hasParticles() ||
+        bubblesRef.current.length > 0 ||
+        needsFullClearRef.current;
       if (!isHighActivity) {
         for (const entity of entities.values()) {
           if (entity.state !== 'idle' && entity.state !== 'sleep') {
@@ -250,8 +422,37 @@ export default function StageApp() {
           size.width,
           size.height
         );
+
+        // Detect playful interaction state transitions for spontaneous speech bubbles
+        const prevSt = prevPetStateRef.current.get(entity.profile.id);
+        if (prevSt !== entity.state) {
+          prevPetStateRef.current.set(entity.profile.id, entity.state);
+          if (stateRef.current.settings.bubblesEnabled !== false && prevSt !== undefined) {
+            if (entity.state === 'petted') {
+              showBubbleForPet(entity.profile.id, pickRandomLine(BUBBLE_LINES.petted));
+            } else if (entity.state === 'attack_dash') {
+              showBubbleForPet(entity.profile.id, pickRandomLine(BUBBLE_LINES.attack));
+            } else if (entity.state === 'knocked') {
+              showBubbleForPet(entity.profile.id, pickRandomLine(BUBBLE_LINES.knocked));
+            } else if (entity.state === 'nuzzle') {
+              showBubbleForPet(entity.profile.id, pickRandomLine(BUBBLE_LINES.nuzzle));
+            }
+          }
+        }
+
         const pose = entity.toPose(opacity);
         rendererRef.current.renderPet(ctx, entity.profile, pose);
+
+        // Position any active HTML speech bubble directly above this pet at 60fps without React re-renders
+        for (const b of bubblesRef.current) {
+          if (b.petId !== entity.profile.id) continue;
+          const el = bubbleDomRefs.current.get(b.id);
+          if (!el) continue;
+          const bx = Math.max(120, Math.min(w - 120, pose.x + pose.bendX * 0.45));
+          const by = Math.max(58, pose.y - size.height * Math.max(0.75, pose.scaleY) - 14);
+          el.style.transform = `translate3d(${Math.round(bx)}px, ${Math.round(by)}px, 0) translate(-50%, -100%)`;
+          el.style.opacity = '1';
+        }
 
         // Generous bounding box covering jelly squash/stretch, bend, tilt, outline & dizzy stars
         const maxDim = Math.max(size.width, size.height);
@@ -336,6 +537,11 @@ export default function StageApp() {
         return;
       }
 
+      if ((e.target as HTMLElement)?.closest('[data-pet-bubble="true"]')) {
+        setIgnore(false);
+        return;
+      }
+
       const hit = hitTestTopPet(x, y);
       if (hit) {
         const size = rendererRef.current.getDisplaySize(hit.profile);
@@ -349,6 +555,7 @@ export default function StageApp() {
     const onMouseDown = (e: MouseEvent) => {
       if (stateRef.current.settings.lockedClickThrough) return;
       if ((e.target as HTMLElement)?.closest('[data-pet-menu="true"]')) return;
+      if ((e.target as HTMLElement)?.closest('[data-pet-bubble="true"]')) return;
 
       if (menuOpenRef.current) {
         setMenu(null);
@@ -400,6 +607,14 @@ export default function StageApp() {
         entity.endDrag(particlesRef.current);
         if (!moved) {
           entity.poke(particlesRef.current);
+          if (stateRef.current.settings.bubblesEnabled !== false) {
+            showBubbleForPet(entity.profile.id, pickRandomLine(BUBBLE_LINES.poke));
+          }
+        } else if (
+          stateRef.current.settings.bubblesEnabled !== false &&
+          Math.hypot(entity.vx, entity.vy) > 360
+        ) {
+          showBubbleForPet(entity.profile.id, pickRandomLine(BUBBLE_LINES.throw));
         }
       }
     };
@@ -467,6 +682,73 @@ export default function StageApp() {
       onContextMenu={(e) => e.preventDefault()}
     >
       <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />
+
+      {/* Speech & Reminder Bubbles */}
+      {bubbles.map((b) => {
+        const isReminder = b.tone === 'reminder';
+        return (
+          <div
+            key={b.id}
+            data-pet-bubble="true"
+            ref={(el) => {
+              if (el) {
+                bubbleDomRefs.current.set(b.id, el);
+              } else {
+                bubbleDomRefs.current.delete(b.id);
+              }
+            }}
+            onClick={() => dismissBubble(b.id)}
+            title="点击关闭气泡"
+            style={{
+              position: 'fixed',
+              left: 0,
+              top: 0,
+              opacity: 0,
+              zIndex: 8000,
+              maxWidth: 230,
+              padding: isReminder ? '8px 12px' : '6px 11px',
+              borderRadius: 14,
+              background: isReminder
+                ? 'linear-gradient(135deg, rgba(255, 132, 75, 0.96), rgba(249, 115, 22, 0.96))'
+                : 'rgba(18, 22, 33, 0.92)',
+              border: isReminder
+                ? '1px solid rgba(255, 237, 213, 0.55)'
+                : '1px solid rgba(255, 255, 255, 0.18)',
+              boxShadow: isReminder
+                ? '0 10px 26px rgba(255, 115, 50, 0.42)'
+                : '0 8px 20px rgba(0, 0, 0, 0.35)',
+              color: '#fff',
+              fontSize: isReminder ? 12.5 : 12,
+              fontWeight: isReminder ? 700 : 600,
+              lineHeight: 1.45,
+              wordBreak: 'break-word',
+              cursor: 'pointer',
+              userSelect: 'none',
+              pointerEvents: appState.settings.lockedClickThrough ? 'none' : 'auto',
+              transition: 'opacity 0.16s ease',
+            }}
+          >
+            {b.text}
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: -6,
+                width: 10,
+                height: 10,
+                transform: 'translateX(-50%) rotate(45deg)',
+                background: isReminder ? 'rgba(249, 115, 22, 0.96)' : 'rgba(18, 22, 33, 0.92)',
+                borderRight: isReminder
+                  ? '1px solid rgba(255, 237, 213, 0.45)'
+                  : '1px solid rgba(255, 255, 255, 0.15)',
+                borderBottom: isReminder
+                  ? '1px solid rgba(255, 237, 213, 0.45)'
+                  : '1px solid rgba(255, 255, 255, 0.15)',
+              }}
+            />
+          </div>
+        );
+      })}
 
       {menu && menuPet && (
         <div
@@ -676,6 +958,30 @@ export default function StageApp() {
               }}
             />
           </div>
+
+          {appState.pets.filter((p) => p.active).length >= 2 && (
+            <button
+              type="button"
+              onClick={() => {
+                void window.anypet.stowAllPets();
+                setMenu(null);
+              }}
+              style={{
+                marginTop: 7,
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: 9,
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                background: 'rgba(255, 255, 255, 0.05)',
+                color: '#cbd5e1',
+                cursor: 'pointer',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              📥 一键收纳所有桌宠 (Ctrl+Alt+H)
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -5,7 +5,11 @@ import type {
   CartoonizeRequest,
   CartoonizeResponse,
   GlobalSettings,
+  PetPackActionResult,
   PetProfile,
+  StageBubblePayload,
+  StudioModalTarget,
+  UpdateStatePayload,
 } from '../src/shared/types';
 
 contextBridge.exposeInMainWorld('anypet', {
@@ -25,10 +29,20 @@ contextBridge.exposeInMainWorld('anypet', {
     ipcRenderer.on('stage:summon', handler);
     return () => ipcRenderer.removeListener('stage:summon', handler);
   },
+  onStageBubble: (cb: (payload: StageBubblePayload) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: StageBubblePayload) => cb(payload);
+    ipcRenderer.on('stage:bubble', handler);
+    return () => ipcRenderer.removeListener('stage:bubble', handler);
+  },
   onStudioEditPet: (cb: (petId: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, petId: string) => cb(petId);
     ipcRenderer.on('studio:edit-pet', handler);
     return () => ipcRenderer.removeListener('studio:edit-pet', handler);
+  },
+  onStudioOpenModal: (cb: (modal: StudioModalTarget) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, modal: StudioModalTarget) => cb(modal);
+    ipcRenderer.on('studio:open-modal', handler);
+    return () => ipcRenderer.removeListener('studio:open-modal', handler);
   },
   consumePendingImport: (): Promise<AutoImportPayload | null> =>
     ipcRenderer.invoke('studio:consume-pending-import'),
@@ -43,8 +57,15 @@ contextBridge.exposeInMainWorld('anypet', {
     ipcRenderer.invoke('pet:patch', id, partial),
   deletePet: (id: string): Promise<AppStatePayload> => ipcRenderer.invoke('pet:delete', id),
   duplicatePet: (id: string): Promise<AppStatePayload> => ipcRenderer.invoke('pet:duplicate', id),
+  stowAllPets: (): Promise<AppStatePayload> => ipcRenderer.invoke('pet:stow-all'),
+  restoreStowedPets: (): Promise<AppStatePayload> => ipcRenderer.invoke('pet:restore-stowed'),
+  exportPetPack: (petId: string): Promise<PetPackActionResult> =>
+    ipcRenderer.invoke('pet:export-pack', petId),
+  importPetPack: (): Promise<PetPackActionResult> => ipcRenderer.invoke('pet:import-pack'),
   updateSettings: (partial: Partial<GlobalSettings>): Promise<AppStatePayload> =>
     ipcRenderer.invoke('settings:update', partial),
+  testPetBubble: (payload: StageBubblePayload): Promise<void> =>
+    ipcRenderer.invoke('stage:test-bubble', payload),
   cartoonizeImage: (req: CartoonizeRequest): Promise<CartoonizeResponse> =>
     ipcRenderer.invoke('ai:cartoonize', req),
   setIgnoreMouse: (ignore: boolean): void => {
@@ -53,4 +74,20 @@ contextBridge.exposeInMainWorld('anypet', {
   openStudio: (editPetId?: string): Promise<void> =>
     ipcRenderer.invoke('studio:open', editPetId),
   summonAllToCenter: (): Promise<void> => ipcRenderer.invoke('stage:summon-all'),
+  getUpdateState: (): Promise<UpdateStatePayload> => ipcRenderer.invoke('update:get-state'),
+  onUpdateState: (cb: (state: UpdateStatePayload) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: UpdateStatePayload) => cb(state);
+    ipcRenderer.on('update:state', handler);
+    return () => ipcRenderer.removeListener('update:state', handler);
+  },
+  checkForUpdates: (options?: { silent?: boolean }): Promise<UpdateStatePayload> =>
+    ipcRenderer.invoke('update:check', options),
+  downloadUpdate: (options?: { useMirror?: boolean }): Promise<UpdateStatePayload> =>
+    ipcRenderer.invoke('update:download', options),
+  cancelUpdateDownload: (): Promise<UpdateStatePayload> => ipcRenderer.invoke('update:cancel'),
+  installUpdate: (options?: {
+    silent?: boolean;
+  }): Promise<{ ok: boolean; error?: string; devRevealed?: boolean }> =>
+    ipcRenderer.invoke('update:install', options),
+  openExternalUrl: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
 });

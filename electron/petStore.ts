@@ -5,12 +5,20 @@ import {
   AiCartoonSettings,
   AppStatePayload,
   GlobalSettings,
+  PetPoseKey,
+  PetPoseSprites,
   PetProfile,
+  PetReminderRule,
 } from '../src/shared/types';
 import { createStarterPets } from './starterPets';
 
-interface StoredPetMeta extends Omit<PetProfile, 'imageDataUrl'> {
+const POSE_KEYS: PetPoseKey[] = ['idle', 'walk', 'sleep', 'happy'];
+
+interface StoredPetMeta
+  extends Omit<PetProfile, 'imageDataUrl' | 'poses' | 'originalImageDataUrl'> {
   imageFile: string;
+  poseFiles?: Partial<Record<PetPoseKey, string>>;
+  originalImageFile?: string;
 }
 
 interface StoredStateFile {
@@ -50,6 +58,40 @@ function normalizeAiCartoonSettings(
   };
 }
 
+export const DEFAULT_REMINDERS: PetReminderRule[] = [
+  {
+    id: 'rem-lunch',
+    enabled: false,
+    kind: 'daily',
+    time: '12:00',
+    weekdaysOnly: false,
+    message: '🍚 干饭时间到啦！别忘了吃午饭~',
+  },
+  {
+    id: 'rem-offwork',
+    enabled: false,
+    kind: 'daily',
+    time: '18:00',
+    weekdaysOnly: true,
+    message: '🎉 到点下班啦！快收拾东西准备溜~',
+  },
+  {
+    id: 'rem-sleep',
+    enabled: false,
+    kind: 'daily',
+    time: '23:00',
+    weekdaysOnly: false,
+    message: '🌙 夜深啦，主人早点休息哦~',
+  },
+  {
+    id: 'rem-water',
+    enabled: false,
+    kind: 'interval',
+    intervalMinutes: 45,
+    message: '💧 主人该喝口水、活动一下颈椎啦~',
+  },
+];
+
 const DEFAULT_SETTINGS: GlobalSettings = {
   lockedClickThrough: false,
   soundEnabled: true,
@@ -57,6 +99,10 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   petInteractionsEnabled: true,
   movementMode: 'roam',
   aiCartoon: { ...DEFAULT_AI_CARTOON },
+  lastStowedPetIds: [],
+  autoLaunch: false,
+  bubblesEnabled: true,
+  reminders: DEFAULT_REMINDERS.map((r) => ({ ...r })),
 };
 
 export class PetStore {
@@ -96,7 +142,8 @@ export class PetStore {
   private writeDataUrlToFile(petId: string, dataUrl: string): string {
     this.ensureDirs();
     const isSvg = dataUrl.startsWith('data:image/svg+xml');
-    const ext = isSvg ? 'svg' : 'png';
+    const isJpeg = dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg');
+    const ext = isSvg ? 'svg' : isJpeg ? 'jpg' : 'png';
     const fileName = `${petId}.${ext}`;
     const filePath = path.join(this.petsDir, fileName);
 
@@ -104,11 +151,17 @@ export class PetStore {
     const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
     fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
 
-    // Clean up alternate extension if pet image format changed
-    const otherExt = isSvg ? 'png' : 'svg';
-    const otherPath = path.join(this.petsDir, `${petId}.${otherExt}`);
-    if (fs.existsSync(otherPath)) {
-      fs.unlinkSync(otherPath);
+    // Clean up alternate extensions if pet image format changed
+    for (const altExt of ['png', 'jpg', 'svg']) {
+      if (altExt === ext) continue;
+      const altPath = path.join(this.petsDir, `${petId}.${altExt}`);
+      if (fs.existsSync(altPath)) {
+        try {
+          fs.unlinkSync(altPath);
+        } catch {
+          // ignore
+        }
+      }
     }
 
     return fileName;
@@ -118,18 +171,41 @@ export class PetStore {
     const filePath = path.join(this.petsDir, fileName);
     if (!fs.existsSync(filePath)) return null;
     const buf = fs.readFileSync(filePath);
-    const mime = fileName.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+    const lower = fileName.toLowerCase();
+    const mime = lower.endsWith('.svg')
+      ? 'image/svg+xml'
+      : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+      ? 'image/jpeg'
+      : 'image/png';
     return `data:${mime};base64,${buf.toString('base64')}`;
   }
 
   private removePetImageFiles(id: string): void {
-    for (const ext of ['png', 'svg']) {
+    for (const ext of ['png', 'jpg', 'svg']) {
       const p = path.join(this.petsDir, `${id}.${ext}`);
       if (fs.existsSync(p)) {
         try {
           fs.unlinkSync(p);
         } catch {
           // ignore
+        }
+      }
+      const origPath = path.join(this.petsDir, `${id}__orig.${ext}`);
+      if (fs.existsSync(origPath)) {
+        try {
+          fs.unlinkSync(origPath);
+        } catch {
+          // ignore
+        }
+      }
+      for (const poseKey of POSE_KEYS) {
+        const posePath = path.join(this.petsDir, `${id}__pose_${poseKey}.${ext}`);
+        if (fs.existsSync(posePath)) {
+          try {
+            fs.unlinkSync(posePath);
+          } catch {
+            // ignore
+          }
         }
       }
     }
@@ -141,8 +217,49 @@ export class PetStore {
       settings: payload.settings,
       pets: payload.pets.map((pet) => {
         const imageFile = this.writeDataUrlToFile(pet.id, pet.imageDataUrl);
-        const { imageDataUrl: _omit, ...rest } = pet;
-        return { ...rest, imageFile };
+        let poseFiles: Partial<Record<PetPoseKey, string>> | undefined;
+        if (pet.poses) {
+          const nextPoseFiles: Partial<Record<PetPoseKey, string>> = {};
+          for (const poseKey of POSE_KEYS) {
+            const poseUrl = pet.poses[poseKey];
+            if (poseUrl) {
+              nextPoseFiles[poseKey] = this.writeDataUrlToFile(`${pet.id}__pose_${poseKey}`, poseUrl);
+            }
+          }
+          if (Object.keys(nextPoseFiles).length > 0) {
+            poseFiles = nextPoseFiles;
+          }
+        } else {
+          // Remove stale pose files if pet was restored to single-frame image
+          for (const poseKey of POSE_KEYS) {
+            for (const ext of ['png', 'jpg', 'svg']) {
+              const stale = path.join(this.petsDir, `${pet.id}__pose_${poseKey}.${ext}`);
+              if (fs.existsSync(stale)) {
+                try {
+                  fs.unlinkSync(stale);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+        }
+        let originalImageFile: string | undefined;
+        if (!pet.clonedFrom && pet.originalImageDataUrl) {
+          originalImageFile = this.writeDataUrlToFile(`${pet.id}__orig`, pet.originalImageDataUrl);
+        }
+        const {
+          imageDataUrl: _omit,
+          poses: _omitPoses,
+          originalImageDataUrl: _omitOrig,
+          ...rest
+        } = pet;
+        return {
+          ...rest,
+          imageFile,
+          ...(poseFiles ? { poseFiles } : {}),
+          ...(originalImageFile ? { originalImageFile } : {}),
+        };
       }),
     };
     fs.writeFileSync(this.stateFile, JSON.stringify(stored, null, 2), 'utf8');
@@ -168,8 +285,36 @@ export class PetStore {
       for (const meta of raw.pets ?? []) {
         const dataUrl = this.readFileToDataUrl(meta.imageFile);
         if (!dataUrl) continue;
-        const { imageFile: _omit, ...rest } = meta;
-        pets.push({ ...rest, imageDataUrl: dataUrl });
+        let poses: PetPoseSprites | undefined;
+        if (meta.poseFiles) {
+          const loadedPoses: PetPoseSprites = {};
+          for (const poseKey of POSE_KEYS) {
+            const pf = meta.poseFiles[poseKey];
+            if (!pf) continue;
+            const poseDataUrl = this.readFileToDataUrl(pf);
+            if (poseDataUrl) {
+              loadedPoses[poseKey] = poseDataUrl;
+            }
+          }
+          if (Object.keys(loadedPoses).length > 0) {
+            poses = loadedPoses;
+          }
+        }
+        const originalImageDataUrl = meta.originalImageFile
+          ? this.readFileToDataUrl(meta.originalImageFile) ?? undefined
+          : undefined;
+        const {
+          imageFile: _omit,
+          poseFiles: _omitPoseFiles,
+          originalImageFile: _omitOrigFile,
+          ...rest
+        } = meta;
+        pets.push({
+          ...rest,
+          imageDataUrl: dataUrl,
+          ...(poses ? { poses } : {}),
+          ...(originalImageDataUrl ? { originalImageDataUrl } : {}),
+        });
       }
       const mainCandidates = pets.filter((p) => !p.clonedFrom && !p.name.endsWith(' 分身'));
       const sanitizedPets: PetProfile[] = [];
@@ -211,6 +356,14 @@ export class PetStore {
           ...DEFAULT_SETTINGS,
           ...(raw.settings ?? {}),
           aiCartoon: normalizeAiCartoonSettings(raw.settings?.aiCartoon),
+          bubblesEnabled: raw.settings?.bubblesEnabled ?? true,
+          autoLaunch: raw.settings?.autoLaunch ?? false,
+          lastStowedPetIds: Array.isArray(raw.settings?.lastStowedPetIds)
+            ? raw.settings!.lastStowedPetIds
+            : [],
+          reminders: Array.isArray(raw.settings?.reminders)
+            ? raw.settings!.reminders
+            : DEFAULT_REMINDERS.map((r) => ({ ...r })),
         },
       };
       if (needsPersist) {
@@ -312,6 +465,8 @@ export class PetStore {
       createdAt: Date.now(),
       clonedFrom: root.id,
       eyes: { ...source.eyes },
+      poses: source.poses ? { ...source.poses } : undefined,
+      originalImageDataUrl: undefined,
     };
     const nextState: AppStatePayload = {
       ...current,
@@ -341,5 +496,83 @@ export class PetStore {
     this.persistState(nextState);
     this.state = nextState;
     return nextState;
+  }
+
+  /**
+   * One-click stow: remembers currently active main pets, removes temporary desktop clones,
+   * and sets all pets inactive in a single atomic persist.
+   */
+  public stowAllPets(): AppStatePayload {
+    const current = this.loadState();
+    const activeMainIds = current.pets
+      .filter((p) => !p.clonedFrom && p.active)
+      .map((p) => p.id);
+
+    const nextPets: PetProfile[] = [];
+    for (const pet of current.pets) {
+      if (pet.clonedFrom) {
+        this.removePetImageFiles(pet.id);
+        continue;
+      }
+      nextPets.push(pet.active ? { ...pet, active: false } : pet);
+    }
+
+    const nextState: AppStatePayload = {
+      pets: nextPets,
+      settings: {
+        ...current.settings,
+        lastStowedPetIds:
+          activeMainIds.length > 0
+            ? activeMainIds
+            : current.settings.lastStowedPetIds ?? [],
+      },
+    };
+    this.persistState(nextState);
+    this.state = nextState;
+    return nextState;
+  }
+
+  /**
+   * One-click restore: reactivates the previously stowed main pets (or the first main pet
+   * if none of the recorded IDs still exist).
+   */
+  public restoreStowedPets(): { state: AppStatePayload; restoredIds: string[] } {
+    const current = this.loadState();
+    const mainPets = current.pets.filter((p) => !p.clonedFrom);
+    if (mainPets.length === 0) {
+      return { state: current, restoredIds: [] };
+    }
+
+    const savedIds = current.settings.lastStowedPetIds ?? [];
+    const mainIdSet = new Set(mainPets.map((p) => p.id));
+    let targetIds = savedIds.filter((id) => mainIdSet.has(id));
+    if (targetIds.length === 0) {
+      targetIds = [mainPets[0].id];
+    }
+    const targetSet = new Set(targetIds);
+
+    const nextPets = current.pets.map((p) =>
+      targetSet.has(p.id) ? { ...p, active: true } : p
+    );
+    const nextState: AppStatePayload = {
+      pets: nextPets,
+      settings: { ...current.settings },
+    };
+    this.persistState(nextState);
+    this.state = nextState;
+    return { state: nextState, restoredIds: targetIds };
+  }
+
+  public importPetProfile(
+    imported: Omit<PetProfile, 'id' | 'createdAt' | 'active' | 'clonedFrom'>
+  ): { state: AppStatePayload; pet: PetProfile } {
+    const pet: PetProfile = {
+      ...imported,
+      id: `pet-pack-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      active: true,
+      createdAt: Date.now(),
+    };
+    const { state } = this.upsertPet(pet);
+    return { state, pet };
   }
 }

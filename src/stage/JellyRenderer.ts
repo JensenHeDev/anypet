@@ -1,4 +1,4 @@
-import type { PetProfile } from '../shared/types';
+import type { PetPoseKey, PetProfile } from '../shared/types';
 
 export type PetBehaviorState =
   | 'idle'
@@ -23,6 +23,7 @@ export interface PetRenderPose {
   bendX: number;
   tiltRad: number;
   breathPhase: number;
+  hopPhase: number;
   facing: 1 | -1;
   state: PetBehaviorState;
   blinkOpen: number;
@@ -48,7 +49,7 @@ const SLICES = 24;
 const OUTLINE_PAD = 8;
 
 export class JellyRenderer {
-  private cache = new Map<string, CachedSprite>();
+  private cache = new Map<string, Map<string, CachedSprite>>();
 
   public pruneCache(activeIds: Set<string>): void {
     for (const id of this.cache.keys()) {
@@ -58,9 +59,14 @@ export class JellyRenderer {
     }
   }
 
-  private getSprite(pet: PetProfile): CachedSprite {
-    const key = `${pet.id}|${pet.outlineEnabled ? '1' : '0'}|${pet.imageDataUrl.length}|${pet.imageDataUrl.slice(-32)}`;
-    const existing = this.cache.get(pet.id);
+  private loadSprite(pet: PetProfile, poseKey: string, dataUrl: string): CachedSprite {
+    const key = `${pet.id}|${poseKey}|${pet.outlineEnabled ? '1' : '0'}|${dataUrl.length}|${dataUrl.slice(-32)}`;
+    let petMap = this.cache.get(pet.id);
+    if (!petMap) {
+      petMap = new Map<string, CachedSprite>();
+      this.cache.set(pet.id, petMap);
+    }
+    const existing = petMap.get(poseKey);
     if (existing && existing.key === key) {
       return existing;
     }
@@ -77,7 +83,7 @@ export class JellyRenderer {
       canvasHeight: 1,
       ready: false,
     };
-    this.cache.set(pet.id, entry);
+    petMap.set(poseKey, entry);
 
     const img = new Image();
     img.onload = () => {
@@ -137,12 +143,57 @@ export class JellyRenderer {
       entry.alphaData = alpha;
       entry.ready = true;
     };
-    img.src = pet.imageDataUrl;
+    img.src = dataUrl;
     return entry;
   }
 
+  private resolvePoseKey(pose: PetRenderPose): PetPoseKey {
+    switch (pose.state) {
+      case 'sleep':
+        return 'sleep';
+      case 'petted':
+      case 'poked':
+      case 'nuzzle':
+      case 'dragged':
+      case 'knocked':
+        return 'happy';
+      case 'attack_dash':
+        return 'walk';
+      case 'walk':
+        // Alternate walk & idle in sync with stride phase for natural lively steps
+        return Math.sin(pose.hopPhase) >= -0.15 ? 'walk' : 'idle';
+      default:
+        return 'idle';
+    }
+  }
+
+  private getSprite(pet: PetProfile, pose?: PetRenderPose): CachedSprite {
+    const primaryUrl = pet.poses?.idle || pet.imageDataUrl;
+    const primary = this.loadSprite(pet, 'default', primaryUrl);
+
+    if (!pet.poses) {
+      return primary;
+    }
+
+    // Eagerly pre-warm all available poses so state changes never blink
+    for (const k of ['idle', 'walk', 'sleep', 'happy'] as PetPoseKey[]) {
+      const url = pet.poses[k];
+      if (url) {
+        this.loadSprite(pet, k, url);
+      }
+    }
+
+    if (!pose) return primary;
+    const targetKey = this.resolvePoseKey(pose);
+    const targetUrl = pet.poses[targetKey];
+    if (!targetUrl) return primary;
+
+    const targetSprite = this.loadSprite(pet, targetKey, targetUrl);
+    return targetSprite.ready ? targetSprite : primary;
+  }
+
   public getDisplaySize(pet: PetProfile): { width: number; height: number } {
-    const sprite = this.cache.get(pet.id);
+    const sprite = this.cache.get(pet.id)?.get('default');
     const w = sprite?.ready ? sprite.imgWidth : pet.width;
     const h = sprite?.ready ? sprite.imgHeight : pet.height;
     const baseFit = 180 / Math.max(w, h, 1);
@@ -161,7 +212,7 @@ export class JellyRenderer {
   }
 
   public hitTest(pet: PetProfile, pose: PetRenderPose, px: number, py: number): boolean {
-    const sprite = this.getSprite(pet);
+    const sprite = this.getSprite(pet, pose);
     if (!sprite.ready) return false;
 
     const { width: dispW, height: dispH } = this.getDisplaySize(pet);
@@ -198,7 +249,7 @@ export class JellyRenderer {
   }
 
   public renderPet(ctx: CanvasRenderingContext2D, pet: PetProfile, pose: PetRenderPose): void {
-    const sprite = this.getSprite(pet);
+    const sprite = this.getSprite(pet, pose);
     if (!sprite.ready) return;
 
     const { width: dispW, height: dispH } = this.getDisplaySize(pet);

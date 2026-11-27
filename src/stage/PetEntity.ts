@@ -1208,6 +1208,42 @@ export class PetEntity {
     this.tiltSpring.step(targetTilt, 200, 13, dt);
   }
 
+  /**
+   * Used by Studio 2.5D live preview so users can test idle / walk / sleep / happy animations on demand.
+   */
+  public applyPreviewDemoState(
+    demo: 'idle' | 'walk' | 'sleep' | 'happy',
+    particles?: ParticleSystem
+  ): void {
+    this.idleNoInteractTimer = 0;
+    this.lookTarget = null;
+    this.roamTarget = null;
+    this.vx = 0;
+    this.vy = 0;
+    this.hopLift = 0;
+    this.hopLiftVel = 0;
+    this.y = this.groundY;
+    this.facing = 1;
+
+    if (demo === 'walk') {
+      this.state = 'walk';
+      this.stateTimer = 999;
+    } else if (demo === 'sleep') {
+      this.state = 'sleep';
+      this.sleepParticleTimer = 0.2;
+      this.stateTimer = 999;
+    } else if (demo === 'happy') {
+      this.state = 'petted';
+      this.pettedTimeout = 999;
+      this.scaleYSpring.value = 0.78;
+      this.scaleYSpring.velocity = 3.8;
+      particles?.emitHeart(this.x, this.y - 115);
+    } else {
+      this.state = 'idle';
+      this.stateTimer = 999;
+    }
+  }
+
   public toPose(opacity = 1): PetRenderPose {
     const sy = Math.max(0.58, Math.min(1.45, this.scaleYSpring.value));
     // Volume preservation: squash down widens horizontally
@@ -1234,6 +1270,7 @@ export class PetEntity {
       bendX: this.bendXSpring.value,
       tiltRad: this.tiltSpring.value,
       breathPhase: this.breathPhase,
+      hopPhase: this.hopPhase,
       facing: this.facing,
       state: this.state,
       blinkOpen,

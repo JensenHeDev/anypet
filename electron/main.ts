@@ -1,12 +1,15 @@
 import {
   app,
   BrowserWindow,
+  dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
   net,
   protocol,
   screen,
+  shell,
   Tray,
 } from 'electron';
 import fs from 'node:fs';
@@ -17,10 +20,15 @@ import type {
   AutoImportPayload,
   CartoonizeRequest,
   GlobalSettings,
+  PetPackActionResult,
   PetProfile,
+  StageBubblePayload,
+  StudioModalTarget,
+  UpdateStatePayload,
 } from '../src/shared/types';
 import { DEFAULT_AI_CARTOON, PetStore } from './petStore';
 import { cartoonizeWithAi } from './cartoonService';
+import { UpdateService } from './updateService';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -84,6 +92,39 @@ function parseImportFromArgv(argv: string[]): AutoImportPayload | null {
 let pendingImport: AutoImportPayload | null = parseImportFromArgv(process.argv);
 
 const petStore = new PetStore();
+
+function broadcastUpdateState(state: UpdateStatePayload): void {
+  if (studioWin && !studioWin.isDestroyed()) {
+    studioWin.webContents.send('update:state', state);
+  }
+  rebuildTrayMenu();
+}
+
+const updateService = new UpdateService(isDev, broadcastUpdateState);
+
+function syncAutoLaunch(enabled: boolean): void {
+  if (isDev) return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled });
+  } catch (err) {
+    console.warn('[AnyPet] setLoginItemSettings failed:', err);
+  }
+}
+
+function toggleStowOrRestoreAll(): void {
+  const current = petStore.loadState();
+  const hasActive = current.pets.some((p) => p.active);
+  if (hasActive) {
+    const next = petStore.stowAllPets();
+    broadcastState(next);
+    return;
+  }
+  const { state, restoredIds } = petStore.restoreStowedPets();
+  broadcastState(state);
+  for (const id of restoredIds) {
+    stageWin?.webContents.send('stage:spawn-impulse', id);
+  }
+}
 
 function getViewUrl(view: 'stage' | 'studio'): string {
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
@@ -228,13 +269,16 @@ function createStageWindow(): void {
   });
 }
 
-function openStudioWindow(editPetId?: string): void {
+function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): void {
   if (studioWin && !studioWin.isDestroyed()) {
     if (studioWin.isMinimized()) studioWin.restore();
     studioWin.show();
     studioWin.focus();
     if (editPetId) {
       studioWin.webContents.send('studio:edit-pet', editPetId);
+    }
+    if (openModal) {
+      studioWin.webContents.send('studio:open-modal', openModal);
     }
     return;
   }
@@ -267,9 +311,14 @@ function openStudioWindow(editPetId?: string): void {
   });
 
   studioWin.loadURL(getViewUrl('studio'));
-  if (editPetId) {
+  if (editPetId || openModal) {
     studioWin.webContents.once('did-finish-load', () => {
-      studioWin?.webContents.send('studio:edit-pet', editPetId);
+      if (editPetId) {
+        studioWin?.webContents.send('studio:edit-pet', editPetId);
+      }
+      if (openModal) {
+        studioWin?.webContents.send('studio:open-modal', openModal);
+      }
     });
   }
 
@@ -282,7 +331,13 @@ function openStudioWindow(editPetId?: string): void {
 
 function rebuildTrayMenu(): void {
   if (!tray) return;
-  const { settings } = petStore.loadState();
+  const { pets, settings } = petStore.loadState();
+  const activeCount = pets.filter((p) => p.active).length;
+  const mainCount = pets.filter((p) => !p.clonedFrom).length;
+  const updateState = updateService.getState();
+  const hasNewUpdate =
+    updateState.stage === 'available' || updateState.stage === 'downloaded';
+
   const menu = Menu.buildFromTemplate([
     {
       label: '✨ 打开造物工坊（上传照片变桌宠）',
@@ -290,9 +345,18 @@ function rebuildTrayMenu(): void {
     },
     {
       label: '🐾 召唤桌宠归位',
+      enabled: activeCount > 0,
       click: () => {
         stageWin?.webContents.send('stage:summon');
       },
+    },
+    {
+      label:
+        activeCount > 0
+          ? '📥 一键收纳所有桌宠 (Ctrl+Alt+H)'
+          : '🐾 恢复上次桌宠 (Ctrl+Alt+H)',
+      enabled: activeCount > 0 || mainCount > 0,
+      click: () => toggleStowOrRestoreAll(),
     },
     { type: 'separator' },
     {
@@ -325,6 +389,40 @@ function rebuildTrayMenu(): void {
         const next = petStore.updateSettings({ petInteractionsEnabled: item.checked });
         broadcastState(next);
       },
+    },
+    {
+      label: '💬 桌宠互动对话气泡',
+      type: 'checkbox',
+      checked: settings.bubblesEnabled ?? true,
+      click: (item) => {
+        const next = petStore.updateSettings({ bubblesEnabled: item.checked });
+        broadcastState(next);
+      },
+    },
+    {
+      label: '🚀 开机自动启动',
+      type: 'checkbox',
+      checked: settings.autoLaunch ?? false,
+      click: (item) => {
+        const next = petStore.updateSettings({ autoLaunch: item.checked });
+        syncAutoLaunch(item.checked);
+        broadcastState(next);
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '🔔 自定义提醒设置...',
+      click: () => openStudioWindow(undefined, 'reminders'),
+    },
+    {
+      label: '📖 使用指南',
+      click: () => openStudioWindow(undefined, 'guide'),
+    },
+    {
+      label: hasNewUpdate
+        ? `🆕 发现新版本 v${updateState.latestVersion}`
+        : `🔄 检查更新 (v${app.getVersion()})`,
+      click: () => openStudioWindow(undefined, 'update'),
     },
     { type: 'separator' },
     {
@@ -392,14 +490,154 @@ function setupIpc(): void {
     return state;
   });
 
+  ipcMain.handle('pet:stow-all', () => {
+    const state = petStore.stowAllPets();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('pet:restore-stowed', () => {
+    const { state, restoredIds } = petStore.restoreStowedPets();
+    broadcastState(state);
+    for (const id of restoredIds) {
+      stageWin?.webContents.send('stage:spawn-impulse', id);
+    }
+    return state;
+  });
+
+  ipcMain.handle('pet:export-pack', async (_e, petId: string): Promise<PetPackActionResult> => {
+    try {
+      const { pets } = petStore.loadState();
+      const found = pets.find((p) => p.id === petId);
+      const target = found?.clonedFrom
+        ? pets.find((p) => p.id === found.clonedFrom) ?? found
+        : found;
+      if (!target) {
+        return { ok: false, error: '未找到要导出的宠物' };
+      }
+      const safeName = (target.name || 'anypet').replace(/[<>:"/\\|?*]/g, '_');
+      const saveOptions: Electron.SaveDialogOptions = {
+        title: `导出宠物包 — ${target.name}`,
+        defaultPath: path.join(app.getPath('desktop'), `${safeName}.anypet`),
+        filters: [{ name: 'AnyPet 宠物分享包', extensions: ['anypet'] }],
+      };
+      const res =
+        studioWin && !studioWin.isDestroyed()
+          ? await dialog.showSaveDialog(studioWin, saveOptions)
+          : await dialog.showSaveDialog(saveOptions);
+      if (res.canceled || !res.filePath) {
+        return { ok: false, canceled: true };
+      }
+
+      const pack = {
+        format: 'anypet-pack',
+        version: 1,
+        exportedAt: Date.now(),
+        pet: {
+          name: target.name,
+          imageDataUrl: target.imageDataUrl,
+          originalImageDataUrl: target.originalImageDataUrl,
+          poses: target.poses,
+          width: target.width,
+          height: target.height,
+          scale: target.scale,
+          liveliness: target.liveliness,
+          outlineEnabled: target.outlineEnabled,
+          flipOnWalk: target.flipOnWalk,
+          eyes: target.eyes,
+        },
+      };
+      fs.writeFileSync(res.filePath, JSON.stringify(pack), 'utf8');
+      return { ok: true, filePath: res.filePath, petName: target.name };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '导出宠物包失败';
+      return { ok: false, error: msg };
+    }
+  });
+
+  ipcMain.handle('pet:import-pack', async (): Promise<PetPackActionResult> => {
+    try {
+      const openOptions: Electron.OpenDialogOptions = {
+        title: '导入 AnyPet 宠物分享包',
+        properties: ['openFile'],
+        filters: [{ name: 'AnyPet 宠物分享包', extensions: ['anypet'] }],
+      };
+      const res =
+        studioWin && !studioWin.isDestroyed()
+          ? await dialog.showOpenDialog(studioWin, openOptions)
+          : await dialog.showOpenDialog(openOptions);
+      if (res.canceled || !res.filePaths[0]) {
+        return { ok: false, canceled: true };
+      }
+
+      const filePath = res.filePaths[0];
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+        format?: string;
+        pet?: Partial<PetProfile>;
+      };
+      const p = raw?.pet;
+      const imageDataUrl = p?.imageDataUrl;
+      if (
+        raw?.format !== 'anypet-pack' ||
+        !p ||
+        typeof imageDataUrl !== 'string' ||
+        !imageDataUrl.startsWith('data:image/')
+      ) {
+        return { ok: false, error: '文件格式无效，请选择有效的 .anypet 宠物包' };
+      }
+
+      const { state, pet } = petStore.importPetProfile({
+        name: (p.name || '导入萌宠').slice(0, 20),
+        imageDataUrl,
+        originalImageDataUrl:
+          typeof p.originalImageDataUrl === 'string' &&
+          p.originalImageDataUrl.startsWith('data:image/')
+            ? p.originalImageDataUrl
+            : undefined,
+        poses: p.poses && typeof p.poses === 'object' ? p.poses : undefined,
+        width: typeof p.width === 'number' && p.width > 0 ? p.width : 256,
+        height: typeof p.height === 'number' && p.height > 0 ? p.height : 256,
+        scale: typeof p.scale === 'number' ? p.scale : 0.72,
+        liveliness:
+          p.liveliness === 'calm' || p.liveliness === 'hyper' ? p.liveliness : 'normal',
+        outlineEnabled: p.outlineEnabled ?? true,
+        flipOnWalk: p.flipOnWalk ?? true,
+        eyes: p.eyes ?? {
+          enabled: false,
+          centerX: 0.5,
+          centerY: 0.44,
+          spacing: 0.25,
+          eyeSize: 0.068,
+          blushEnabled: true,
+          style: 'cute',
+        },
+      });
+      broadcastState(state);
+      stageWin?.webContents.send('stage:spawn-impulse', pet.id);
+      return { ok: true, filePath, petName: pet.name, state };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '导入宠物包失败';
+      return { ok: false, error: msg };
+    }
+  });
+
   ipcMain.handle('settings:update', (_e, partial: Partial<GlobalSettings>) => {
     const state = petStore.updateSettings(partial);
+    if (typeof partial.autoLaunch === 'boolean') {
+      syncAutoLaunch(partial.autoLaunch);
+    }
     if (state.settings.lockedClickThrough && stageWin && !stageWin.isDestroyed()) {
       stageWin.setIgnoreMouseEvents(true, { forward: true });
       lastMouseIgnore = true;
     }
     broadcastState(state);
     return state;
+  });
+
+  ipcMain.handle('stage:test-bubble', (_e, payload: StageBubblePayload) => {
+    if (stageWin && !stageWin.isDestroyed()) {
+      stageWin.webContents.send('stage:bubble', payload);
+    }
   });
 
   ipcMain.handle('ai:cartoonize', async (_e, req: CartoonizeRequest) => {
@@ -423,6 +661,27 @@ function setupIpc(): void {
   ipcMain.handle('stage:summon-all', () => {
     stageWin?.webContents.send('stage:summon');
   });
+
+  // Update IPC handlers
+  ipcMain.handle('update:get-state', () => updateService.getState());
+  ipcMain.handle('update:check', (_e, options?: { silent?: boolean }) =>
+    updateService.checkForUpdates(options)
+  );
+  ipcMain.handle('update:download', (_e, options?: { useMirror?: boolean }) =>
+    updateService.downloadUpdate(options)
+  );
+  ipcMain.handle('update:cancel', () => updateService.cancelDownload());
+  ipcMain.handle('update:install', (_e, options?: { silent?: boolean }) =>
+    updateService.installUpdate(options, () => {
+      isQuitting = true;
+      app.quit();
+    })
+  );
+  ipcMain.handle('app:open-external', async (_e, url: string) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+    }
+  });
 }
 
 app.on('second-instance', (_event, commandLine) => {
@@ -442,15 +701,34 @@ app.on('before-quit', () => {
   isQuitting = true;
 });
 
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
 app.whenReady().then(() => {
   if (!isDev) {
     registerAppProtocol();
   }
-  petStore.loadState();
+  const initialState = petStore.loadState();
+  syncAutoLaunch(Boolean(initialState.settings.autoLaunch));
   setupIpc();
   createStageWindow();
   setupTray();
   openStudioWindow();
+
+  // Global boss key: Ctrl+Alt+H toggles one-click stow / restore
+  try {
+    globalShortcut.register('CommandOrControl+Alt+H', () => {
+      toggleStowOrRestoreAll();
+    });
+  } catch (err) {
+    console.warn('[AnyPet] Boss key registration skipped:', err);
+  }
+
+  // Background silent update check 5s after startup
+  setTimeout(() => {
+    void updateService.checkForUpdates({ silent: true });
+  }, 5000);
 
   screen.on('display-metrics-changed', applyStageBounds);
   screen.on('display-added', applyStageBounds);

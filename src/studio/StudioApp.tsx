@@ -1,19 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
   Compass,
   Copy,
+  Download,
   Edit3,
   Eye,
+  HelpCircle,
+  Inbox,
+  LocateFixed,
   Lock,
+  RotateCcw,
+  Share2,
   Sparkles,
   Trash2,
   Unlock,
+  Upload,
   Volume2,
   VolumeX,
-  LocateFixed,
 } from 'lucide-react';
-import type { AppStatePayload, AutoImportPayload, PetProfile } from '../shared/types';
+import type {
+  AppStatePayload,
+  AutoImportPayload,
+  PetProfile,
+  StudioModalTarget,
+  UpdateStatePayload,
+} from '../shared/types';
 import CutoutEditor from './CutoutEditor';
+import GuideModal from './GuideModal';
+import RemindersModal from './RemindersModal';
+import UpdateModal from './UpdateModal';
 
 type TabKey = 'workshop' | 'wardrobe';
 
@@ -26,6 +42,9 @@ export default function StudioApp() {
       soundEnabled: true,
       groundOffset: 0,
       movementMode: 'roam',
+      bubblesEnabled: true,
+      reminders: [],
+      lastStowedPetIds: [],
       aiCartoon: {
         provider: 'volcengine',
         apiKey: '',
@@ -36,11 +55,30 @@ export default function StudioApp() {
   });
   const [editingPet, setEditingPet] = useState<PetProfile | null>(null);
   const [autoImport, setAutoImport] = useState<AutoImportPayload | null>(null);
+  const [activeModal, setActiveModal] = useState<StudioModalTarget | null>(null);
+  const [wardrobeToast, setWardrobeToast] = useState<{ text: string; isError?: boolean } | null>(
+    null
+  );
+  const [updateState, setUpdateState] = useState<UpdateStatePayload>({
+    stage: 'idle',
+    currentVersion: '1.3.0',
+  });
+
+  const showWardrobeToast = (text: string, isError = false) => {
+    setWardrobeToast({ text, isError });
+    window.setTimeout(() => {
+      setWardrobeToast((curr) => (curr?.text === text ? null : curr));
+    }, 3200);
+  };
 
   useEffect(() => {
     let mounted = true;
     window.anypet.getState().then((initial) => {
       if (mounted) setState(initial);
+    });
+
+    window.anypet.getUpdateState().then((u) => {
+      if (mounted) setUpdateState(u);
     });
 
     window.anypet.consumePendingImport().then((pending) => {
@@ -62,6 +100,14 @@ export default function StudioApp() {
       if (mounted) setState(next);
     });
 
+    const offUpdate = window.anypet.onUpdateState((next) => {
+      if (mounted) setUpdateState(next);
+    });
+
+    const offOpenModal = window.anypet.onStudioOpenModal((modal) => {
+      if (mounted) setActiveModal(modal);
+    });
+
     const offEdit = window.anypet.onStudioEditPet((petId) => {
       setState((curr) => {
         const found = curr.pets.find((p) => p.id === petId) ?? null;
@@ -80,6 +126,8 @@ export default function StudioApp() {
       mounted = false;
       offAutoImport();
       offState();
+      offUpdate();
+      offOpenModal();
       offEdit();
     };
   }, []);
@@ -94,6 +142,32 @@ export default function StudioApp() {
     }
   }
   const activeCount = state.pets.filter((p) => p.active).length;
+  const enabledReminderCount = (state.settings.reminders ?? []).filter((r) => r.enabled).length;
+  const stowedValidCount = (state.settings.lastStowedPetIds ?? []).filter((id) =>
+    mainPets.some((p) => p.id === id)
+  ).length;
+  const hasNewUpdate =
+    updateState.stage === 'available' || updateState.stage === 'downloaded';
+
+  const handleImportPack = async () => {
+    const res = await window.anypet.importPetPack();
+    if (res.canceled) return;
+    if (res.ok) {
+      showWardrobeToast(`已导入宠物「${res.petName || '新萌宠'}」并投放到桌面！`);
+    } else {
+      showWardrobeToast(res.error || '导入宠物包失败', true);
+    }
+  };
+
+  const handleExportPack = async (pet: PetProfile) => {
+    const res = await window.anypet.exportPetPack(pet.id);
+    if (res.canceled) return;
+    if (res.ok) {
+      showWardrobeToast(`已导出「${pet.name}」宠物分享包！`);
+    } else {
+      showWardrobeToast(res.error || '导出宠物包失败', true);
+    }
+  };
 
   return (
     <div
@@ -137,24 +211,24 @@ export default function StudioApp() {
         </div>
 
         {/* Navigation & Quick Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <button
             onClick={() => setTab('workshop')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              padding: '8px 14px',
+              padding: '7px 12px',
               borderRadius: 10,
               border: tab === 'workshop' ? '1px solid #ff844b' : '1px solid rgba(255,255,255,0.1)',
               background: tab === 'workshop' ? 'rgba(255,132,75,0.2)' : 'rgba(255,255,255,0.05)',
               color: tab === 'workshop' ? '#ffc3a6' : '#cbd5e1',
               fontWeight: 600,
-              fontSize: 13,
+              fontSize: 12.5,
               cursor: 'pointer',
             }}
           >
-            <Sparkles size={15} />
+            <Sparkles size={14} />
             造物工坊
           </button>
 
@@ -164,29 +238,63 @@ export default function StudioApp() {
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              padding: '8px 14px',
+              padding: '7px 12px',
               borderRadius: 10,
               border: tab === 'wardrobe' ? '1px solid #ff844b' : '1px solid rgba(255,255,255,0.1)',
               background: tab === 'wardrobe' ? 'rgba(255,132,75,0.2)' : 'rgba(255,255,255,0.05)',
               color: tab === 'wardrobe' ? '#ffc3a6' : '#cbd5e1',
               fontWeight: 600,
-              fontSize: 13,
+              fontSize: 12.5,
               cursor: 'pointer',
             }}
           >
-            🐾 宠物衣柜 ({mainPets.length})
+            🐾 衣柜 ({mainPets.length})
           </button>
 
-          <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.12)', margin: '0 4px' }} />
+          <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.12)', margin: '0 2px' }} />
 
           <button
             title="把所有桌宠召唤回屏幕中央"
+            disabled={activeCount === 0}
             onClick={() => void window.anypet.summonAllToCenter()}
-            style={iconBtnStyle}
+            style={{
+              ...iconBtnStyle,
+              opacity: activeCount === 0 ? 0.45 : 1,
+              cursor: activeCount === 0 ? 'not-allowed' : 'pointer',
+            }}
           >
-            <LocateFixed size={15} />
+            <LocateFixed size={14} />
             归位
           </button>
+
+          {activeCount > 0 ? (
+            <button
+              title="一键收纳桌面上所有宠物（全局老板键 Ctrl+Alt+H）"
+              onClick={() => void window.anypet.stowAllPets()}
+              style={iconBtnStyle}
+            >
+              <Inbox size={14} />
+              一键收纳
+            </button>
+          ) : (
+            <button
+              title="一键恢复上次收纳的桌面宠物（全局老板键 Ctrl+Alt+H）"
+              disabled={mainPets.length === 0}
+              onClick={() => void window.anypet.restoreStowedPets()}
+              style={{
+                ...iconBtnStyle,
+                borderColor:
+                  mainPets.length > 0 ? 'rgba(255, 132, 75, 0.55)' : 'rgba(255,255,255,0.12)',
+                background:
+                  mainPets.length > 0 ? 'rgba(255, 132, 75, 0.16)' : 'rgba(255,255,255,0.05)',
+                color: mainPets.length > 0 ? '#ffd3bd' : '#64748b',
+                cursor: mainPets.length === 0 ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <RotateCcw size={14} />
+              恢复桌宠{stowedValidCount > 0 ? ` (${stowedValidCount})` : ''}
+            </button>
+          )}
 
           <button
             title="切换桌宠移动方式：全屏无规则漫游 / 底部贴边行走"
@@ -200,14 +308,14 @@ export default function StudioApp() {
               ...iconBtnStyle,
               borderColor:
                 (state.settings.movementMode ?? 'roam') === 'roam'
-                  ? 'rgba(255, 132, 75, 0.65)'
+                  ? 'rgba(255, 132, 75, 0.55)'
                   : 'rgba(255,255,255,0.12)',
               color:
                 (state.settings.movementMode ?? 'roam') === 'roam' ? '#ffc3a6' : '#cbd5e1',
             }}
           >
-            <Compass size={15} />
-            {(state.settings.movementMode ?? 'roam') === 'roam' ? '全屏漫游' : '底栏行走'}
+            <Compass size={14} />
+            {(state.settings.movementMode ?? 'roam') === 'roam' ? '漫游' : '底栏'}
           </button>
 
           <button
@@ -225,8 +333,24 @@ export default function StudioApp() {
               color: state.settings.lockedClickThrough ? '#7dd3fc' : '#cbd5e1',
             }}
           >
-            {state.settings.lockedClickThrough ? <Lock size={15} /> : <Unlock size={15} />}
-            {state.settings.lockedClickThrough ? '防误触中' : '可互动'}
+            {state.settings.lockedClickThrough ? <Lock size={14} /> : <Unlock size={14} />}
+            {state.settings.lockedClickThrough ? '防误触' : '可互动'}
+          </button>
+
+          <button
+            title="桌宠气泡与自定义定时提醒（吃饭/下班/休息/喝水）"
+            onClick={() => setActiveModal('reminders')}
+            style={{
+              ...iconBtnStyle,
+              borderColor:
+                enabledReminderCount > 0
+                  ? 'rgba(74, 222, 128, 0.45)'
+                  : 'rgba(255,255,255,0.12)',
+              color: enabledReminderCount > 0 ? '#86efac' : '#cbd5e1',
+            }}
+          >
+            <Bell size={14} />
+            提醒{enabledReminderCount > 0 ? ` (${enabledReminderCount})` : ''}
           </button>
 
           <button
@@ -238,7 +362,53 @@ export default function StudioApp() {
             }
             style={iconBtnStyle}
           >
-            {state.settings.soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            {state.settings.soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </button>
+
+          <button
+            title="使用指南与快捷操作"
+            onClick={() => setActiveModal('guide')}
+            style={iconBtnStyle}
+          >
+            <HelpCircle size={14} />
+          </button>
+
+          <button
+            title={
+              hasNewUpdate
+                ? `发现新版本 v${updateState.latestVersion}，点击立即更新`
+                : `当前版本 v${updateState.currentVersion}，点击检查 GitHub 更新`
+            }
+            onClick={() => setActiveModal('update')}
+            style={{
+              ...iconBtnStyle,
+              position: 'relative',
+              borderColor: hasNewUpdate
+                ? 'rgba(255, 132, 75, 0.7)'
+                : 'rgba(255,255,255,0.12)',
+              background: hasNewUpdate
+                ? 'rgba(255, 132, 75, 0.18)'
+                : 'rgba(255,255,255,0.05)',
+              color: hasNewUpdate ? '#ffd3bd' : '#cbd5e1',
+              fontWeight: hasNewUpdate ? 700 : 500,
+            }}
+          >
+            <Download size={13} />
+            {hasNewUpdate ? `v${updateState.latestVersion}` : `v${updateState.currentVersion}`}
+            {hasNewUpdate && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: -3,
+                  right: -3,
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: '#ff5e62',
+                  boxShadow: '0 0 0 2px #141720',
+                }}
+              />
+            )}
           </button>
         </div>
       </div>
@@ -263,17 +433,78 @@ export default function StudioApp() {
           />
         </div>
         {tab === 'wardrobe' && (
-          <div
-            style={{
-              height: '100%',
-              overflowY: 'auto',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
-              gap: 14,
-              alignContent: 'start',
-              paddingRight: 4,
-            }}
-          >
+          <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Wardrobe top utility bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '8px 12px',
+                borderRadius: 12,
+                background: 'rgba(255,255,255,0.035)',
+                border: '1px solid rgba(255,255,255,0.08)',
+              }}
+            >
+              <div style={{ fontSize: 12.5, color: '#cbd5e1' }}>
+                共 <strong>{mainPets.length}</strong> 只宠物 · 桌面活跃{' '}
+                <strong style={{ color: '#ffb18c' }}>{activeCount}</strong> 只
+                {wardrobeToast && (
+                  <span
+                    style={{
+                      marginLeft: 12,
+                      padding: '2px 9px',
+                      borderRadius: 99,
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      background: wardrobeToast.isError
+                        ? 'rgba(239, 68, 68, 0.16)'
+                        : 'rgba(34, 197, 94, 0.16)',
+                      color: wardrobeToast.isError ? '#fca5a5' : '#86efac',
+                    }}
+                  >
+                    {wardrobeToast.text}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => void handleImportPack()}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '6px 11px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(255, 132, 75, 0.4)',
+                    background: 'rgba(255, 132, 75, 0.14)',
+                    color: '#ffd3bd',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Upload size={13} />
+                  导入宠物包 (.anypet)
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(236px, 1fr))',
+                gap: 14,
+                alignContent: 'start',
+                paddingRight: 4,
+              }}
+            >
             {mainPets.map((pet) => {
               const clones = clonesByMainId.get(pet.id) ?? [];
               return (
@@ -308,25 +539,41 @@ export default function StudioApp() {
                     alt={pet.name}
                     style={{ maxWidth: '82%', maxHeight: '86%', objectFit: 'contain' }}
                   />
-                  {pet.eyes.enabled && (
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: 8,
-                        left: 8,
-                        fontSize: 11,
-                        padding: '2px 7px',
-                        borderRadius: 99,
-                        background: 'rgba(255,132,75,0.22)',
-                        color: '#ffc3a6',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Eye size={11} /> 已点睛
-                    </span>
-                  )}
+                  <div style={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {pet.poses && Object.keys(pet.poses).length >= 2 && (
+                      <span
+                        style={{
+                          fontSize: 11,
+                          padding: '2px 7px',
+                          borderRadius: 99,
+                          background: 'rgba(168, 85, 247, 0.25)',
+                          color: '#e9d5ff',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontWeight: 600,
+                        }}
+                      >
+                        🎬 {Object.keys(pet.poses).length}姿态
+                      </span>
+                    )}
+                    {pet.eyes.enabled && (
+                      <span
+                        style={{
+                          fontSize: 11,
+                          padding: '2px 7px',
+                          borderRadius: 99,
+                          background: 'rgba(255,132,75,0.22)',
+                          color: '#ffc3a6',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <Eye size={11} /> 已点睛
+                      </span>
+                    )}
+                  </div>
                   {clones.length > 0 && (
                     <button
                       type="button"
@@ -384,7 +631,7 @@ export default function StudioApp() {
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 5 }}>
                   <button
                     onClick={() => {
                       setEditingPet(pet);
@@ -392,27 +639,68 @@ export default function StudioApp() {
                     }}
                     style={cardSubBtnStyle}
                   >
-                    <Edit3 size={13} /> 编辑
+                    <Edit3 size={12} /> 编辑
                   </button>
                   <button
                     onClick={() => void window.anypet.duplicatePet(pet.id)}
                     style={cardSubBtnStyle}
                   >
-                    <Copy size={13} /> 克隆
+                    <Copy size={12} /> 克隆
+                  </button>
+                  <button
+                    title="导出为 .anypet 分享包发送给朋友"
+                    onClick={() => void handleExportPack(pet)}
+                    style={cardSubBtnStyle}
+                  >
+                    <Share2 size={12} /> 导出
                   </button>
                   <button
                     onClick={() => void window.anypet.deletePet(pet.id)}
                     style={{ ...cardSubBtnStyle, color: '#fca5a5' }}
                   >
-                    <Trash2 size={13} /> 删除
+                    <Trash2 size={12} /> 删除
                   </button>
                 </div>
               </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Modals */}
+      {activeModal === 'reminders' && (
+        <RemindersModal
+          bubblesEnabled={state.settings.bubblesEnabled ?? true}
+          reminders={state.settings.reminders ?? []}
+          hasActivePets={activeCount > 0}
+          onToggleBubbles={(enabled) =>
+            void window.anypet.updateSettings({ bubblesEnabled: enabled })
+          }
+          onSaveReminders={async (reminders) => {
+            await window.anypet.updateSettings({ reminders });
+          }}
+          onTestBubble={(text) =>
+            void window.anypet.testPetBubble({ text, tone: 'reminder', durationMs: 6500 })
+          }
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'update' && (
+        <UpdateModal updateState={updateState} onClose={() => setActiveModal(null)} />
+      )}
+
+      {activeModal === 'guide' && (
+        <GuideModal
+          currentVersion={updateState.currentVersion}
+          hasUpdate={hasNewUpdate}
+          onOpenReminders={() => setActiveModal('reminders')}
+          onOpenUpdate={() => setActiveModal('update')}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
     </div>
   );
 }
@@ -421,12 +709,12 @@ const iconBtnStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   gap: 5,
-  padding: '7px 11px',
+  padding: '6px 9px',
   borderRadius: 9,
   border: '1px solid rgba(255,255,255,0.12)',
   background: 'rgba(255,255,255,0.05)',
   color: '#cbd5e1',
-  fontSize: 12.5,
+  fontSize: 12,
   cursor: 'pointer',
 };
 

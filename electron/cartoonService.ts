@@ -2,6 +2,7 @@ import type {
   AiCartoonProviderId,
   AiCartoonSettings,
   AiCartoonStyleId,
+  CartoonOutputMode,
   CartoonizeRequest,
   CartoonizeResponse,
 } from '../src/shared/types';
@@ -29,43 +30,75 @@ const PROVIDER_DEFAULTS: Record<AiCartoonProviderId, { baseUrl: string; model: s
 
 const STYLE_PROMPTS_EN: Record<AiCartoonStyleId, string> = {
   chibi_sticker:
-    'Style: cute die-cut vinyl chibi sticker illustration, clean bold dark outlines, vibrant pastel cel-shading, kawaii expressive eyes, crisp silhouette.',
+    'PRIMARY ART STYLE (MANDATORY): flat 2D die-cut vinyl chibi sticker illustration, crisp bold dark ink outlines, vibrant flat cel-shaded color blocks, expressive kawaii eyes, strictly 2D graphic sticker look — NO 3D rendering, NO clay or plastic toy shading.',
   clay_toy:
-    'Style: adorable 3D matte polymer clay blind-box chibi figurine, soft studio lighting, smooth rounded proportions, tactile toy texture.',
+    'PRIMARY ART STYLE (MANDATORY): adorable 3D matte polymer clay / vinyl blind-box figurine, smooth sculpted 3D rounded volume, soft studio rim lighting, tactile matte clay toy surface — NO 2D black comic outlines and NO flat cel-shading.',
   anime_cute:
-    'Style: modern Japanese moe anime chibi character sprite, crisp anime lineart, glossy expressive eyes, lively clean cel shading.',
+    'PRIMARY ART STYLE (MANDATORY): polished Japanese moe 2D anime chibi character art, delicate crisp anime lineart, glossy sparkling multi-highlight anime eyes, vibrant clean Japanese cel-shading with soft hair gradients — strictly 2D anime illustration.',
   pixel_sprite:
-    'Style: crisp 16-bit/32-bit retro pixel art chibi game sprite, clean sharp pixel edges, cohesive vibrant palette, no fuzzy anti-aliasing.',
+    'PRIMARY ART STYLE (MANDATORY): authentic retro 16-bit pixel art game character sprite, clearly visible crisp square pixel grid, sharp stair-stepped pixel edges, cohesive limited pixel palette — NO smooth anti-aliased gradients, NO HD illustration, NO 3D rendering.',
 };
 
 const STYLE_PROMPTS_ZH: Record<AiCartoonStyleId, string> = {
   chibi_sticker:
-    '画风：可爱的模切贴纸风Q版插画，粗细利落的深色描边，明快清爽的赛璐璐平涂上色，灵动萌系大眼，轮廓干脆。',
+    '核心画风（必须严格遵循）：2D 扁平模切贴纸风 Q 版插画，粗细利落的深色实线外描边，高饱和明快赛璐璐平涂色块，灵动萌系大眼，纯粹 2D 平面贴纸质感，严禁 3D 立体渲染或黏土塑料手办质感。',
   clay_toy:
-    '画风：软萌的3D磨砂黏土盲盒手办质感，柔和棚拍光效，圆润Q版比例，细腻的玩具材质感。',
+    '核心画风（必须严格遵循）：软萌的 3D 盲盒磨砂软陶黏土手办质感，圆润立体的 3D 雕塑建模，柔和微距棚拍体积光影，细腻哑光黏土/PVC 玩具表面材质，不要 2D 黑色动漫描边线。',
   anime_cute:
-    '画风：精致日系萌系二次元Q版立绘，干净利落的动漫线稿，通透有神的大眼睛，清新明快的日漫赛璐璐上色。',
+    '核心画风（必须严格遵循）：精致日系二次元萌系 Q 版立绘，干净纤细的动漫线稿，晶莹通透带多层高光的日漫大眼睛，清新明快的日漫赛璐璐渐变上色，纯粹 2D 日漫手绘质感。',
   pixel_sprite:
-    '画风：精致复古的16-bit/32-bit像素风Q版游戏小人，清晰锐利的像素边缘，和谐鲜亮的配色，不要抗锯齿模糊。',
+    '核心画风（必须严格遵循）：纯正复古 16-bit 像素游戏角色小人（Pixel Art），清晰可见的像素颗粒与阶梯状锐利边缘，和谐有限色板点阵着色，禁止平滑抗锯齿模糊、禁止高清插画或 3D 渲染质感。',
 };
 
-function buildCartoonPrompt(style: AiCartoonStyleId, useChinese: boolean): string {
+function buildCartoonPrompt(
+  style: AiCartoonStyleId,
+  useChinese: boolean,
+  outputMode: CartoonOutputMode = 'single'
+): string {
+  if (outputMode === 'sprite_sheet') {
+    if (useChinese) {
+      return [
+        '将参考照片中的人物或主体重绘为一张 1:1 正方形的 2x2 四宫格桌面宠物多姿态精灵图（Sprite Sheet）。',
+        STYLE_PROMPTS_ZH[style],
+        '严格保持同一角色 100% 外观一致性：四个姿态必须完全是同一个二头身 Q 版小人，严格保留原照片的发型、发色、眼镜、五官神态、服装配色与配饰特征，身体比例和画风完全统一。',
+        '严格按 2x2 四象限布局（四个角色各自居中在所属象限，四周留足宽敞空白边距，四个角色互不重叠、互不接触、绝不裁切头顶或脚部）：',
+        '【左上格】正面微侧自然站立待机姿态，表情轻松软萌；',
+        '【右上格】向右迈步小跑/行走的欢快动态姿态，手脚自然摆动；',
+        '【左下格】闭眼趴卧或蜷缩打盹睡觉的慵懒萌态；',
+        '【右下格】开心蹦跳或举起双手卖萌欢呼的互动姿态，眉眼弯弯充满活力。',
+        '背景与排版铁律：通篇绝对纯白色（#FFFFFF）平坦背景，严禁画任何十字分割线、网格框、边框、编号、文字标签、地面阴影、底座或背景杂物，边缘清晰干净便于程序直接按四宫格切图抠图。',
+      ].join('');
+    }
+
+    return [
+      'Redraw the person or subject from the reference photo into a 1:1 square 2x2 four-pose desktop pet character sprite sheet.',
+      STYLE_PROMPTS_EN[style],
+      'Strict character consistency: all 4 poses MUST depict the exact same 2-head-tall full-body chibi character, faithfully preserving the hairstyle, hair color, glasses, facial features, clothing colors, accessories, and identical body proportions across all 4 quadrants.',
+      'Strict 2x2 quadrant layout (each full-body pose centered comfortably inside its own quadrant with generous pure white margins so the 4 figures never touch, overlap, or get cropped):',
+      'Top-Left: relaxed cute front-facing standing idle pose.',
+      'Top-Right: cheerful walking / trotting side-angled pose facing right with arms and legs swinging.',
+      'Bottom-Left: cozy curled-up or lying-down sleeping pose with peacefully closed eyes.',
+      'Bottom-Right: happy jumping or hands-up cheering interactive pose with joyful smiling expression.',
+      'Background rules: solid pure white (#FFFFFF) flat seamless background across the entire image. STRICTLY NO dividing lines, NO grid lines, NO borders, NO frames, NO text labels, NO numbers, NO ground shadows, NO pedestals, and NO scenery, with crisp outer edges ready for automated slicing and cutout.',
+    ].join(' ');
+  }
+
   if (useChinese) {
     return [
       '将参考照片中的人物或主体重绘为一个超可爱的完整全身二头身Q版桌面宠物小人。',
+      STYLE_PROMPTS_ZH[style],
       '严格保留主体辨识度：保留人物的发型、发色、眼镜、五官神态与表情特点，以及主要服装配色和配饰特征。',
       '构图要求：完整全身正面微侧站姿（从头顶到鞋子完整露出，不要裁切任何部位），人物居中且四周留有舒适空白边距。',
       '背景要求：纯白色（#FFFFFF）绝对纯色平坦背景，无地面投影、无底座、无文字、无任何背景杂物，边缘干净利落便于直接抠图做贴纸。',
-      STYLE_PROMPTS_ZH[style],
     ].join('');
   }
 
   return [
     'Redraw the person or subject from the reference photo into an adorable full-body standing 2-head-tall chibi desktop pet character.',
+    STYLE_PROMPTS_EN[style],
     'Strict subject fidelity: preserve the recognizable hairstyle, hair color, glasses, facial features, expression, pose vibe, and main clothing colors or accessories.',
     'Composition: show the entire character from head to shoes centered with comfortable margins around the body, facing slightly forward, nothing cropped.',
     'Background: solid pure white (#FFFFFF) flat seamless background, completely empty with NO ground shadow, NO pedestal, NO text, and NO scenery, clean outer edges ready for sticker cutout.',
-    STYLE_PROMPTS_EN[style],
   ].join(' ');
 }
 
@@ -175,7 +208,7 @@ async function callVolcengineArk(
   const endpoint = baseUrl.endsWith('/images/generations')
     ? baseUrl
     : `${baseUrl}/images/generations`;
-  const prompt = buildCartoonPrompt(req.style, true);
+  const prompt = buildCartoonPrompt(req.style, true, req.outputMode ?? 'single');
   const headers = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${apiKey}`,
@@ -220,7 +253,7 @@ async function callDashScope(
   const endpoint = baseUrl.includes('/services/aigc/')
     ? baseUrl
     : `${baseUrl}/api/v1/services/aigc/multimodal-generation/generation`;
-  const prompt = buildCartoonPrompt(req.style, true);
+  const prompt = buildCartoonPrompt(req.style, true, req.outputMode ?? 'single');
 
   const res = await fetchJsonPost(
     endpoint,
@@ -351,7 +384,7 @@ async function callGemini(
   if (!parsed) {
     return { ok: false, error: '当前图片格式不支持发送到 AI 重绘' };
   }
-  const prompt = buildCartoonPrompt(req.style, false);
+  const prompt = buildCartoonPrompt(req.style, false, req.outputMode ?? 'single');
 
   const primaryRes = await fetchJsonPost(
     `${baseUrl}/v1beta/interactions`,
@@ -441,7 +474,7 @@ async function callOpenAiCompat(
   if (!parsed) {
     return { ok: false, error: '当前图片格式不支持发送到 AI 重绘' };
   }
-  const prompt = buildCartoonPrompt(req.style, false);
+  const prompt = buildCartoonPrompt(req.style, false, req.outputMode ?? 'single');
 
   // Try standard multipart /images/edits first
   const editsUrl = baseUrl.endsWith('/images/edits') ? baseUrl : `${baseUrl}/images/edits`;
@@ -506,7 +539,7 @@ export async function cartoonizeWithAi(
   if (!apiKey) {
     return {
       ok: false,
-      error: '请先在「API 设置」中填写所选平台的 API Key，或先使用免 Key 的「离线漫画贴纸」滤镜',
+      error: '请先在「API 设置」中填写所选平台的 API Key 后再使用 AI 卡通重绘',
     };
   }
 

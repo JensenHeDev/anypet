@@ -2003,7 +2003,7 @@ export default function CutoutEditor({
               gap: 10,
             }}
           >
-            <span>{errorMsg}</span>
+            <span style={{ userSelect: 'text', cursor: 'text' }}>{errorMsg}</span>
             <button
               type="button"
               title="关闭提示"

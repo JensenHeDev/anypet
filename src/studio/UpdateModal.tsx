@@ -203,7 +203,7 @@ export default function UpdateModal({
                   <div style={{ fontSize: 14.5, fontWeight: 800, color: '#f8fafc' }}>
                     万物桌宠 AnyPet
                   </div>
-                  <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2, userSelect: 'text', cursor: 'text' }}>
                     版本 v{updateState.currentVersion}
                   </div>
                 </div>
@@ -493,6 +493,8 @@ export default function UpdateModal({
                     lineHeight: 1.6,
                     color: '#cbd5e1',
                     whiteSpace: 'pre-wrap',
+                    userSelect: 'text',
+                    cursor: 'text',
                   }}
                 >
                   {updateState.releaseNotes}
@@ -605,7 +607,7 @@ export default function UpdateModal({
               }}
             >
               <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span>{updateState.error}</span>
+              <span style={{ userSelect: 'text', cursor: 'text' }}>{updateState.error}</span>
             </div>
           )}
 

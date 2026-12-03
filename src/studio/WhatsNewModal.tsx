@@ -172,7 +172,7 @@ export default function WhatsNewModal({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 800, color: '#f8fafc' }}>
+                  <span style={{ fontSize: 13.5, fontWeight: 800, color: '#f8fafc', userSelect: 'text', cursor: 'text' }}>
                     v{rel.version}
                   </span>
                   {rel.date && (
@@ -230,7 +230,7 @@ export default function WhatsNewModal({
                       >
                         {meta.label}
                       </span>
-                      <span style={{ flex: 1 }}>{item.text}</span>
+                      <span style={{ flex: 1, userSelect: 'text', cursor: 'text' }}>{item.text}</span>
                     </div>
                   );
                 })}

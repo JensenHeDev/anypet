@@ -14,10 +14,21 @@
         height: 100%;
         background: transparent;
         overflow: hidden;
+        overscroll-behavior: none;
         user-select: none;
         -webkit-font-smoothing: antialiased;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
           'Microsoft YaHei', sans-serif;
+      }
+
+      img,
+      svg {
+        -webkit-user-drag: none;
+      }
+
+      input,
+      textarea {
+        user-select: text;
       }
     </style>
   </head>

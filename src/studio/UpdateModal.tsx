@@ -263,7 +263,7 @@ export default function UpdateModal({
                   自动下载更新
                 </span>
                 <span
-                  title="开启后检测到新版本将在后台静默下载安装包（支持自动切换加速镜像），下载完成后发送系统通知提醒你一键安装"
+                  title="开启后会在后台下载新版本，下载完成后通知你。点击「立即安装并重启」才会开始安装"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -422,7 +422,7 @@ export default function UpdateModal({
                   当前已是最新版本（v{updateState.currentVersion}）
                 </div>
                 {updateState.releaseNotes && (
-                  <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, maxHeight: 150, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                     {updateState.releaseNotes}
                   </div>
                 )}
@@ -493,6 +493,7 @@ export default function UpdateModal({
                     lineHeight: 1.6,
                     color: '#cbd5e1',
                     whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
                     userSelect: 'text',
                     cursor: 'text',
                   }}
@@ -567,7 +568,7 @@ export default function UpdateModal({
                   {updateState.stage === 'downloading' && updateState.bytesPerSecond
                     ? `${formatBytes(updateState.bytesPerSecond)}/s${etaText ? ` · ${etaText}` : ''}`
                     : updateState.stage === 'downloaded'
-                    ? '文件校验通过，可立即覆盖升级'
+                    ? '点击「立即安装并重启」开始升级'
                     : '正在连接下载节点...'}
                 </span>
               </div>
@@ -666,7 +667,7 @@ export default function UpdateModal({
                 onChange={(e) => setSilentInstall(e.target.checked)}
                 style={{ accentColor: '#ff844b' }}
               />
-              静默覆盖安装并自动重启（完整保留宠物衣柜、原图与 API 配置）
+              静默覆盖安装并自动重启（保留衣柜、原照、成长记录和 API 配置）
             </label>
           )}
         </div>

@@ -25,11 +25,11 @@
 
 <p>
   <strong>上传任意照片，秒变 2.5D 果冻物理桌面宠物</strong><br />
-  本地离线 AI 抠图 · AI 4 姿态精灵图与 4 大画风 · 24 条带果冻物理 · 多宠偷袭贴贴 · 1 秒精准提醒 · 老板键一键收纳
+  v1.4.0 · 六种性格 · 五级亲密度 · 弹力球、零食与纸箱 · 多宠连锁碰撞 · 本地抠图与定时提醒
 </p>
 
 <p>
-  <a href="https://github.com/JensenHeDev/anypet/releases/latest"><strong>⬇️ 下载最新 Windows 安装包</strong></a>
+  <a href="https://github.com/JensenHeDev/anypet/releases/download/v1.4.0/AnyPet-Setup-1.4.0.exe"><strong>⬇️ 下载 v1.4.0 · Windows x64</strong></a>
   &nbsp;·&nbsp;
   <a href="#-全景功能一览"><strong>🖼️ 全景功能宣传图</strong></a>
   &nbsp;·&nbsp;
@@ -42,13 +42,24 @@
 
 ---
 
+## v1.4.0 能玩什么？
+
+右键桌宠选 **弹力球**，它会追上去再把球传回来。点一下球继续，或拖动再松手改变抛球方向。选 **纸箱** 看它躲进去探头，点纸箱就会跳出来。想让它记住自己的口头禅，在 **衣柜 → 性格与档案** 里每行写一句。
+
+<p align="center">
+  <img src="./docs/assets/v1.4.0-profile.png" width="57%" alt="橘团子的性格与档案，显示亲密度、互动次数、六种性格和专属台词" />
+  <img src="./docs/assets/v1.4.0-play.png" width="36%" alt="桌宠右键菜单中的弹力球、小零食、纸箱与互动开关" />
+</p>
+
+[本版更新说明](./docs/releases/v1.4.0.md) · [GitHub Release 与文件校验](https://github.com/JensenHeDev/anypet/releases/tag/v1.4.0)
+
 ## 🖼️ 全景功能一览
 
 <div align="center">
   <a href="./docs/assets/anypet-promo-poster.jpg">
     <img src="./docs/assets/anypet-promo-poster.jpg" alt="万物桌宠 AnyPet 全景功能宣传图" width="92%" />
   </a>
-  <p><sub>点击图片查看超清原图 · 完整涵盖 8 大核心能力、交互手势与技术架构</sub></p>
+  <p><sub>点击查看基础功能、交互手势与技术架构。v1.4.0 新玩法见上方实机截图。</sub></p>
 </div>
 
 ---
@@ -59,7 +70,7 @@
 - **桌面玩具**　在「陪它玩」里选弹力球、小零食或纸箱。每次陪一只桌宠玩，选择新玩具会收起上一件。双击连跳，长按抱抱，用力抛向另一只还能触发连锁碰撞。
 - **分享选项**　默认导出桌宠图像、已有姿态、性格和外观。原始照片、专属台词与成长记录分开勾选。分享前请检查桌宠图像本身是否包含私人信息。
 
-- **🖼️ 万物皆可成宠**：拖入照片、点击上传或直接按 `Ctrl+V` 粘贴截图；内置本地 ONNX/WASM AI 抠图、纯色秒抠与橡皮擦/恢复画笔精修，无需联网即可抠图。
+- **🖼️ 万物皆可成宠**　拖入照片、点击上传或按 `Ctrl+V` 粘贴截图。AI 抠图在本机运行，首次使用或缓存失效时需联网下载模型。纯色秒抠和画笔精修可离线使用。
 - **🎬 AI 多姿态精灵图 & 4 大画风**：一键将照片人物重绘为 **2×2 四动作精灵图（待机 / 行走 / 睡觉 / 互动）** 或单图贴纸，支持 **Q 版贴纸、3D 黏土手办、日漫萌系、16-bit 像素小人**，兼容火山方舟（豆包 Seedream）、阿里云百炼（千问）、Gemini 与 OpenAI 兼容接口。
   - **严格原图锁定**：所有 AI 风格始终基于最初上传的原照片重绘并持久化原照，杜绝风格切换时的二次加工失真。
   - **同会话风格缓存**：同一次编辑中已生成的风格自动缓存，切换对比零额外 API 费用。
@@ -77,8 +88,15 @@
 ### 1. 安装与运行
 
 #### 方式一：直接安装 Windows 安装包（推荐）
-1. 前往 [GitHub Releases](https://github.com/JensenHeDev/anypet/releases) 下载最新发布的 Windows 安装包并安装（或本地运行 `npm run dist` 后在 `release/` 目录获取）。
-2. 启动后即可在桌面看到桌宠，系统托盘会出现 AnyPet 图标；后续新版本可在软件顶栏版本号处点击打开「关于与检查更新」一键升级（也可开启「自动下载更新」在后台自动拉取安装包），升级重启后会自动弹出本次更新日志。
+[下载 AnyPet-Setup-1.4.0.exe](https://github.com/JensenHeDev/anypet/releases/download/v1.4.0/AnyPet-Setup-1.4.0.exe) 适用于 Windows 10/11 x64。只需运行 `.exe`，无需下载源码或 `.blockmap`。本版未进行 Windows 代码签名，可对照 [Release](https://github.com/JensenHeDev/anypet/releases/tag/v1.4.0) 中的 SHA-256 校验文件。
+
+| 当前版本 | 如何升级 |
+|---|---|
+| v1.3.1 | 启动约 5 秒后自动检查。「自动下载更新」默认关闭，可点击顶栏版本号 → 检查更新 → 立即下载更新。若已开启，等待后台下载完成后点击通知打开更新面板。两种方式都需点击「立即安装并重启」。 |
+| v1.3.0 | 启动后自动检查，也可点击顶栏版本号手动检查，按提示下载并安装。 |
+| 更早版本，或应用内无法更新 | 在系统托盘退出 AnyPet，再运行上方安装包，选择原安装位置覆盖安装。 |
+
+如需备份，先从托盘退出 AnyPet，再复制 `%APPDATA%\anypet-desktop\anypet-data`。v1.3.1 和 v1.4.0 的 Windows 正式版使用相同的存档目录。其中可能包含原照和 API 配置，请妥善保管。升级后打开衣柜确认宠物，并在顶栏核对版本号。
 
 #### 方式二：源码开发 / 本地构建
 环境要求：**Node.js >= 18**、Windows 10/11。
@@ -101,7 +119,7 @@ npm run dist
 1. 双击系统托盘图标，或右键任意桌宠点击 **✨ 造物工坊** 打开管理与编辑窗口。
 2. 拖入照片、点击「上传照片」或按 **`Ctrl+V`** 粘贴截图：
    - 使用 **AI 智能抠图** / **纯色秒抠** 去背景，并用橡皮擦/恢复画笔精修边缘。
-   - 切换到 **转卡通桌宠**，配置 API Key（仅保存在本地）即可一键生成 4 动作多姿态精灵图或单图贴纸。
+   - **转卡通桌宠** 使用你配置的在线服务。生成四姿态精灵图或单图贴纸时，会将原照发送给对应服务商，可能产生 API 费用。
    - 静物照片可开启 **点睛成精小眼睛**，在右侧 2.5D 预览区直接拖动眼睛位置。
 3. 点击 **唤醒并投放到桌面！**，新桌宠会从空中 Q 弹空降落地；在「宠物衣柜」中还可将宠物导出为 `.anypet` 分享包发给朋友。
 
@@ -129,8 +147,8 @@ npm run dist
 "万物桌宠 AnyPet.exe" --import="C:\path\to\photo.png" --name="小橘" --auto-deploy
 ```
 
-### 5. 自动发版（GitHub Actions）
-仓库已内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)：更新 `package.json` 版本号与 `src/shared/changelog.ts` 更新日志并推送 `v*` 标签（如 `git tag v1.4.0 && git push origin main --tags`）后，GitHub 云端会自动构建 Windows 安装包并发布到 GitHub Releases，所有客户端即可在软件内检测到更新。
+### 5. 发布 Windows 正式版
+仓库目前使用手动发版。同步 `package.json`、锁文件和 `src/shared/changelog.ts` 的版本信息，测试并执行 `npm run dist`。在 GitHub 上为同一提交建立版本标签和 Release 草稿，上传 `AnyPet-Setup-<版本>.exe`、对应的 `.exe.blockmap` 和 `SHA256SUMS.txt`。核对文件后将正式版标为 Latest，再验证旧版客户端能从 `releases/latest` 识别并下载安装包。仅推送代码或标签不会发布更新。
 
 ---
 
@@ -147,8 +165,7 @@ npm run dist
 
 ```text
 anypet/
-├── .github/workflows/
-│   └── release.yml               # 推送 v* 标签自动构建 Windows 安装包并发布 GitHub Release
+├── docs/releases/                # 中英文版本说明与升级指南
 ├── electron/                     # Electron 主进程与原生能力
 │   ├── main.ts                   # 透明置顶 Stage 窗口、Studio 窗口、系统托盘、全局老板键、开机自启、IPC
 │   ├── preload.ts                # contextBridge 安全暴露 window.anypet API
@@ -159,16 +176,21 @@ anypet/
 ├── src/
 │   ├── shared/
 │   │   ├── types.ts              # 跨进程共享类型定义（PetProfile / GlobalSettings / UpdateState / AnyPetBridge）
+│   │   ├── companion.ts          # 性格、亲密度、成长记录和分享字段
 │   │   └── changelog.ts          # 内置结构化版本更新日志与跨版本 semver 聚合工具
 │   ├── stage/                    # 桌面透明舞台（纯 Canvas 2D 引擎 + 对话气泡层）
 │   │   ├── StageApp.tsx          # 舞台主循环、鼠标穿透检测、脏矩形重绘、气泡追踪、1秒精准定时提醒、右键菜单
 │   │   ├── JellyRenderer.ts      # 24 条带 2.5D 果冻切片渲染器、贴纸描边缓存、多姿态切换、动态眼睛表情
 │   │   ├── PetEntity.ts          # 桌宠状态机、一维弹簧物理（Spring1D）、重力/碰撞/拖拽/摸头检测
 │   │   ├── PetInteractionManager.ts # 多桌宠互动调度器（偷袭冲刺、击飞反击、贴贴、吓一跳）
+│   │   ├── Companion.ts          # 短期情绪、手势记忆、情景台词和主动行为
+│   │   ├── ToyManager.ts         # 玩具交互与追逐逻辑，drawToy.ts 负责绘制
+│   │   ├── ThrowCollisions.ts    # 主动抛掷和连锁碰撞
 │   │   ├── ParticleSystem.ts     # 轻量粒子系统（爱心、睡眠 Zzz、尘土、撞击 💥/💢/❗）
 │   │   └── soundEffects.ts       # Web Audio API 零素材合成音效引擎（含轻柔提醒提示音）
 │   └── studio/                   # 造物工坊与衣柜管理 UI
 │       ├── StudioApp.tsx         # 顶栏快捷控制、宠物衣柜管理、.anypet 宠物包导入导出、升级弹窗触发
+│       ├── CompanionDialog.tsx   # 宠物档案与分享选项
 │       ├── CutoutEditor.tsx      # 不可变原图锁定、画笔精修、AI 4 姿态切分与同会话风格缓存
 │       ├── RemindersModal.tsx    # 趣味气泡与自定义每日定点/间隔提醒配置弹窗
 │       ├── UpdateModal.tsx       # 关于与检查更新面板（自动下载开关、快捷入口、下载进度条与镜像加速）
@@ -189,18 +211,18 @@ anypet/
    - 点击命中检测直接采样精灵图离屏 Canvas 的 Alpha 通道（反向映射形变后的局部坐标），实现精准的像素级穿透与点选。
 
 2. **多桌宠互动状态机与对话气泡（`PetInteractionManager` + `StageApp`）**
-   - 独立于单宠状态机，周期性在空闲/漫步/睡眠状态的桌宠中撮合互动，用户拖拽始终拥有最高优先级。
+   - 独立于单宠状态机，在空闲或漫步的桌宠中撮合互动，跳过睡眠和正在玩玩具的桌宠，用户拖拽始终拥有最高优先级。
    - 气泡采用 DOM 覆盖层 + RAF `translate3d` 直接追踪定位，零额外 React 重渲染；提醒调度以 1 秒精度常驻透明舞台进程（保存设置立即生效、提醒气泡不被普通互动覆盖），同步弹出 Windows 原生系统通知，一键收纳状态下自动静音防打扰。
 
 3. **透明舞台性能优化**
-   - **鼠标智能穿透**：通过 `stageWin.setIgnoreMouseEvents(ignore, { forward: true })` 与 `hitTestTopPet` 联动，仅在光标悬停于桌宠不透明像素、气泡或菜单时捕获鼠标事件。
+   - **鼠标智能穿透**：通过 `stageWin.setIgnoreMouseEvents(ignore, { forward: true })` 与 `hitTestTopPet` 联动，仅在光标悬停于桌宠不透明像素、玩具、气泡或菜单时捕获鼠标事件。
    - **脏矩形局部清除**：维护上一帧所有桌宠包围盒与粒子区域的 `dirtyRects`，每帧仅 `clearRect` 脏区域，避免 2K/4K 透明画布全屏重绘开销。
    - **自适应帧率 + DPR 上限**：DPR 上限锁定 `1.5`；所有桌宠待机且无粒子/气泡时自动降频至 `20 FPS`，互动/运动时拉升至 `45 FPS`。
 
 4. **本地 AI 抠图、原图持久化与零依赖更新**
-   - 抠图依赖 `@imgly/background-removal` 与 `onnxruntime-web`，通过 `scripts/copy-ort.mjs` 将 WASM 资源内置到 `public/ort/` 并经由自定义 `app://` 协议本地加载，完全离线可用。
-   - 桌宠元信息、多姿态精灵图与原始上传照片分离存储于系统 `userData/anypet-data/` 目录（`state.json` + `pets/<id>*.png|jpg|svg`），避免超大 Base64 JSON 阻塞启动与写入。
-   - 更新服务基于 Electron 内置 Fetch 流式下载 GitHub Releases 资产，支持后台自动下载更新（含直连失败自动回退国内加速镜像）与 NSIS 静默覆盖安装并完整保留 `userData` 用户数据；内置结构化 `changelog.ts` 与 `lastSeenVersion` 版本记忆，实现离线零延迟跨版本升级弹窗。
+   - 抠图依赖 `@imgly/background-removal` 与 `onnxruntime-web`。`scripts/copy-ort.mjs` 将 WASM 运行时复制到 `public/ort/`，通过 `app://` 在本机加载。模型权重在首次使用时另行下载。
+   - 桌宠元信息、多姿态精灵图与原始上传照片分离存储于系统 `userData/anypet-data/` 目录（`state.json`、`progress.json` 和 `pets/<id>*.png|jpg|svg`），避免超大 Base64 JSON 阻塞启动与写入。
+   - 更新服务从 GitHub Releases 检查新版本。启用后台下载后，直连失败时会尝试镜像。用户确认后，NSIS 执行覆盖安装。工坊根据 `lastSeenVersion` 和内置的 `changelog.ts` 显示跨版本更新内容。
 
 ---
 

@@ -56,6 +56,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       { type: 'feat', text: '用力抛出桌宠可以撞飞伙伴，触发连锁碰撞。右键可单独关闭碰撞或主动问候' },
       { type: 'improve', text: '多宠会跟随、结伴玩耍和同步跳跃，随机打闹不再打断小睡' },
       { type: 'improve', text: '导出宠物包时，原始照片、自定义台词和成长记录均需单独勾选才会分享' },
+      { type: 'improve', text: '旧宠物按活泼度获得初始性格，之后可单独调整。成长记录保存在本机，临时分身不计入进度' },
     ],
   },
   {

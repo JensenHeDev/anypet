@@ -58,7 +58,7 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "AnyPet-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,

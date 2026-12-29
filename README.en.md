@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/assets/anypet-social-preview-en.png" alt="AnyPet — 2.5D Jelly-Physics Desktop Pets" width="100%" />
+<img src="./docs/assets/anypet-social-preview-en.png" alt="AnyPet v1.4.0 with six personalities, five bond levels and three desktop toys" width="100%" />
 
 <h1>AnyPet (万物桌宠)</h1>
 
@@ -31,11 +31,11 @@
 <p>
   <a href="https://github.com/JensenHeDev/anypet/releases/download/v1.4.0/AnyPet-Setup-1.4.0.exe"><strong>⬇️ Download v1.4.0 for Windows x64</strong></a>
   &nbsp;·&nbsp;
-  <a href="#-full-feature-overview"><strong>🖼️ Full Feature Poster</strong></a>
+  <a href="#full-feature-overview"><strong>🖼️ Full Feature Poster</strong></a>
   &nbsp;·&nbsp;
-  <a href="#-getting-started"><strong>📖 Getting Started</strong></a>
+  <a href="#getting-started"><strong>📖 Getting Started</strong></a>
   &nbsp;·&nbsp;
-  <a href="#-architecture"><strong>🛠️ Architecture</strong></a>
+  <a href="#architecture"><strong>🛠️ Architecture</strong></a>
 </p>
 
 </div>
@@ -53,20 +53,20 @@ Right-click your pet and choose **弹力球** to play fetch. Click the returned 
 
 [Release notes](./docs/releases/v1.4.0.md#english) · [GitHub Release and checksums](https://github.com/JensenHeDev/anypet/releases/tag/v1.4.0)
 
-## 🖼️ Full Feature Overview
+## Full Feature Overview
 
 <div align="center">
   <a href="./docs/assets/anypet-promo-poster-en.jpg">
-    <img src="./docs/assets/anypet-promo-poster-en.jpg" alt="AnyPet Full Feature Overview Poster" width="92%" />
+    <img src="./docs/assets/anypet-promo-poster-en.jpg" alt="AnyPet v1.4.0 guide to profiles, toys, Studio and desktop shortcuts" width="92%" />
   </a>
-  <p><sub>Open the original poster for the core features and architecture. See the screenshots above for v1.4.0.</sub></p>
+  <p><sub>Open the full-size v1.4.0 poster for pet profiles, toys and desktop shortcuts.</sub></p>
 </div>
 
 ---
 
 ## ✨ Core Features
 
-- **Personalities and bonding.** Right-click a pet or visit the wardrobe to open 性格与档案. Choose a personality, add up to ten custom lines and follow five levels of bonding. Progress stays on the device and never decays. Temporary clones earn no points.
+- **Personalities and bonding.** Open 性格与档案 from the pet menu or wardrobe. Choose clingy, proud, playful, timid, lazy or curious. Enter up to 10 lines of 60 characters each, then choose 保存档案 to save. Existing pets start with a personality based on their activity setting. Progress stays on the device and never decays. Temporary clones earn no points.
 - **Desktop toys.** Choose a ball, snack or cardboard box under 陪它玩. Drag a toy to move it, click the ball to throw it again, or right-click the toy to put it away. Only one toy is active at a time. Double-click a pet to hop twice, hold for a hug, or toss it toward another pet for chain collisions.
 - **Sharing controls.** The displayed image, poses, personality and appearance travel with the pet. The original photo, custom lines and progress are opt-in. Check the visible image itself for private information before sharing.
 
@@ -75,15 +75,15 @@ Right-click your pet and choose **弹力球** to play fetch. Click the returned 
   - **Source photo** — Each redraw sends the original photo to the provider you configure. The provider may charge for generation.
   - **Zero-Cost Session Cache**: Switching back to previously generated styles in the same session is instant and incurs $0 extra API cost.
 - **🍮 2.5D Jelly Physics Engine**: 24 horizontal slice warps + three 1D damped springs deliver tactile stretch, fling, bounce, squash, and breathing animations. Supports both **Full-Screen Free Roam** and **Taskbar Walk** modes.
-- **💬 Speech Bubbles & 1s Precision Reminders**: Pets pop playful bubbles when patted, poked, tossed, or dueling. Configure **daily fixed reminders** (lunch / clock-out / bedtime, with weekday-only toggle) and **interval reminders** (hydrate / stretch) with **1-second scheduling**, instant save-apply, **native Windows notifications**, bubble overwrite protection, and reliable chimes.
+- **💬 Speech bubbles and reminders** — Set daily, weekday-only or interval reminders. With a pet on the desktop, AnyPet checks every second, prioritizes reminder bubbles and requests a Windows notification. Sound and notifications depend on your settings. Stowing all pets pauses reminders.
 - **👀 Living Eyes & Micro-Expressions**: Bring inanimate objects (mugs, plushies, figurines) to life with cursor-tracking animated eyes and rosy cheeks — happy `^ ^`, sleepy `u u`, dizzy `@ @`, angry brows, and bonked `> <`, paired with lightweight particles and zero-asset Web Audio synth SFX.
-- **⚔️ Multi-Pet Interactive Theater**: With 2+ pets on screen, they autonomously trigger **charge-up ambushes (with counter-knockback)**, **cuddles**, and **playful pranks** — or right-click to command an ambush or clone duplicates on demand.
+- **⚔️ Group play** — Two or more available pets can follow one another, play together, jump in sync, cuddle or spring an ambush. Automatic play skips pets that are asleep or busy with a toy. Right-click a pet to start an ambush or create a clone.
 - **⌨️ Focus Safe & Global Boss Key**: Press **`Ctrl+Alt+H`** anywhere to instantly stow all pets (remembering your exact lineup) and press again to restore. Includes **click-through focus lock** and **launch on Windows startup**.
 - **📦 Sharing and updates** — Import and export `.anypet` files from the wardrobe. The update panel supports optional background downloads and in-place installation after confirmation. Open Studio after upgrading to see **What's New**.
 
 ---
 
-## 📖 Getting Started
+## Getting Started
 
 ### 1. Installation
 
@@ -93,17 +93,17 @@ Right-click your pet and choose **弹力球** to play fetch. Click the returned 
 | Current version | Upgrade steps |
 |---|---|
 | v1.3.1 | The app checks about five seconds after startup. Background downloads (自动下载更新) are off by default. Click the version number, then 检查更新 and 立即下载更新, or open the notification if background downloads are enabled. Choose 立即安装并重启 to confirm either way. |
-| v1.3.0 | The app checks at startup. Open the version panel to download and install the update. |
+| v1.3.0 | The app checks at startup. Open the version panel to download and install. If the GitHub API returns a 403 rate limit, retry later or use the installer above. |
 | Earlier releases or failed checks | Exit AnyPet from the tray and run the installer above in the existing installation location. |
 
 To make a backup, exit AnyPet from the tray and copy `%APPDATA%\anypet-desktop\anypet-data`. The Windows releases of v1.3.1 and v1.4.0 use this same folder. Keep it private as it may contain original photos and API settings. After restarting, check the version number and wardrobe.
 
 #### Option B: Build from Source
-Requirements: **Node.js >= 18**, Windows 10/11.
+Use Windows 10/11 x64 and **Node.js 22.12.0 or later**. The locked versions of `@electron/rebuild` and `node-abi` require this minimum. This release was built with Node.js 22.23.1.
 
 ```bash
 # 1. Install dependencies (automatically runs copy:ort for local ONNX Runtime WASM assets)
-npm install
+npm ci
 
 # 2. Run in development mode (Vite HMR + Electron)
 npm run dev
@@ -115,11 +115,21 @@ npm start
 npm run dist
 ```
 
-### 2. Desktop Interactions & Shortcuts
+After installing dependencies, you can also launch with `start-anypet.bat` or `启动万物桌宠.bat`. Both reuse existing builds. Run `npm run build` after pulling changes.
+
+### 2. Create a pet in Studio
+
+1. Double-click the tray icon or right-click a pet and choose **造物工坊**. Drop a photo into Studio or paste it with `Ctrl+V`.
+2. Choose **AI 智能抠图** for local background removal or **纯色秒抠** for solid-color removal. Refine the edges with the eraser and restore brushes. Optional cartoon generation sends your photo to your configured provider. For objects, enable **点睛成精小眼睛** and drag the eyes in the preview.
+3. Choose **唤醒并投放到桌面！** to place the pet on your desktop. Open **衣柜** to edit its profile, import an `.anypet` file or export a pet.
+
+### 3. Desktop Interactions & Shortcuts
 
 | Action | Effect |
 | :--- | :--- |
 | **Double-click / hold** | Hop twice or hold for 0.6 seconds for a hug. A head pat or snack can calm an annoyed pet. |
+| **Right-click → 性格与档案** | Edit personality and dialogue. Review mood, bond level and interaction counts. |
+| **Right-click → 陪它玩** | Choose 弹力球 (ball), 小零食 (snack) or 纸箱 (box). Click to throw a returned ball again or to coax a hiding pet out of its box. |
 | **Right-click a toy / Esc** | Put the toy away. Esc works while the stage has focus. Stowing or enabling click-through also clears the toy. |
 | **Throw into a group** | A deliberate throw can trigger a chain reaction. Toggle collisions independently in the pet menu. |
 | **Left-click** | Poke the pet for a squishy bounce & playful speech bubble |
@@ -131,27 +141,37 @@ npm run dist
 | **Top-bar Reminders** | Configure playful bubbles, daily fixed reminders & interval loop reminders |
 | **System Tray Menu** | Open Studio, stow/restore, click-through lock, auto-launch, guide, changelog & updates |
 
-The first interaction of the day earns three extra points. Each activity can earn one point every 30 seconds. The five bond levels start at 0, 15, 35, 65 and 100 points. Progress never decays.
+The first interaction each day earns three extra points. Each activity can earn one point every 30 seconds. The five bond levels start at 0, 15, 35, 65 and 100 points. [See the unlocks and toy rules](./docs/releases/v1.4.0.md#bond-levels-and-controls).
 
-### 3. CLI Quick Import (Optional)
-```bash
-"万物桌宠 AnyPet.exe" --import="C:\path\to\photo.png" --name="Mochi" --auto-deploy
+Throw collisions, proactive greetings and automatic group play have separate switches that apply to all pets. Each pet has its own personality, activity setting and dialogue. Stowing all pets or enabling click-through clears the current toy.
+
+### 4. CLI Quick Import (Optional)
+Run PowerShell in the installation folder and replace the example photo path. Omit `--auto-deploy` to edit the photo in Studio first.
+
+```powershell
+& ".\万物桌宠 AnyPet.exe" --import="C:\path\to\photo.png" --name="Mochi" --auto-deploy
 ```
 
 ---
 
 ## Tests and releases
 
-Run `npm test` for behavior and physics tests and `npm run test:desktop` for isolated offscreen Electron checks. To publish, build with `npm run dist`, tag the tested commit and create a draft GitHub Release. Attach `AnyPet-Setup-<version>.exe`, its `.exe.blockmap` and `SHA256SUMS.txt`. Publish as **Latest** after checking the assets. Verify discovery and download from an older client. Pushing a tag alone does not publish a release.
+Run `npm test` for behavior and physics tests and `npm run test:desktop` for isolated offscreen Electron checks.
 
-## 🛠️ Architecture
+For each release, update the package version, lockfile, built-in changelog, bilingual documentation and screenshots. Put `v<version>-profile.png` and `v<version>-play.png` in `docs/assets/`. Run `npm run icon:gen` followed by `npx --no-install electron scripts/render-docs.cjs` to rebuild both localized headers and posters using the package version.
+
+Build with `npm run dist`, tag the tested commit and create a draft GitHub Release. Attach `AnyPet-Setup-<version>.exe`, its `.exe.blockmap` and `SHA256SUMS.txt`. Publish as **Latest** after checking the assets. Verify discovery and download from an older client. Pushing a tag alone does not publish a release.
+
+## Architecture
 
 Built with **Electron 33 + React 18 + TypeScript + Vite** using a dual-window transparent stage architecture:
 
 - **Companions and toys.** `Companion.ts` handles mood, gestures and dialogue. `ToyManager.ts` handles fetch, snacks and hide-and-seek. `ThrowCollisions.ts` tracks deliberate throws and chain reactions. `CompanionDialog.tsx` displays profiles and sharing choices.
+- **Group play and reminders.** `PetInteractionManager.ts` coordinates follow, play, synchronized jumps, ambushes, cuddles and pranks. `StageApp.tsx` handles input, rendering, speech and reminders.
 - **2.5D Jelly Deformation (`JellyRenderer` + `PetEntity`)**: Three independent `Spring1D` damped springs (`scaleYSpring` with volume-preserving `scaleX = 1 / sqrt(scaleY)`, `bendXSpring`, `tiltSpring`) rendered across **24 horizontal slices** with alpha-channel inverse hit-testing.
-- **Transparent Stage Optimization**: Pixel-accurate `setIgnoreMouseEvents(ignore, { forward: true })` click-through, per-frame `dirtyRects` local clearing, capped `1.5` DPR, and adaptive `20–45 FPS` throttling.
+- **Transparent stage** — Pixel-level hit tests control click-through. The renderer tracks pets, toys and particles in `prevDirtyRects` and `nextDirtyRects` to clear only affected areas on most frames. It caps pixel density at 1.5 and targets up to 20 FPS at rest or 45 FPS during activity.
 - **Local AI and storage** — AnyPet loads the bundled ONNX Runtime WASM via `app://` and downloads model weights on first use. Pet metadata, multi-pose sprites and original photos are stored separately under `userData/anypet-data/`. The app batches bond and activity updates into `progress.json`.
+- **Updates.** `updateService.ts` checks GitHub Releases and falls back to the web page and mirrors. Installation requires confirmation. Studio uses `lastSeenVersion` and the bundled `changelog.ts` to show updates since the previous version.
 
 ---
 

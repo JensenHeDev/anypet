@@ -47,6 +47,18 @@ export function getReleaseTagUrl(version: string): string {
  */
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '1.4.0',
+    date: '2026-12-29',
+    items: [
+      { type: 'feat', text: '在衣柜或桌宠右键菜单打开「性格与档案」，为每只宠物挑选六种性格之一，设置专属台词，查看心情与五级亲密度' },
+      { type: 'feat', text: '双击连跳、长按抱抱、连续戳会闹脾气。摸摸头就能和好，小睡后还会自己醒来伸懒腰' },
+      { type: 'feat', text: '右键桌宠，在「陪它玩」里选弹力球、小零食或纸箱。玩具可拖动，右键玩具即可收起' },
+      { type: 'feat', text: '用力抛出桌宠可以撞飞伙伴，触发连锁碰撞。右键可单独关闭碰撞或主动问候' },
+      { type: 'improve', text: '多宠会跟随、结伴玩耍和同步跳跃，随机打闹不再打断小睡' },
+      { type: 'improve', text: '导出宠物包时，原始照片、自定义台词和成长记录均需单独勾选才会分享' },
+    ],
+  },
+  {
     version: '1.3.1',
     date: '2026-11-28',
     items: [

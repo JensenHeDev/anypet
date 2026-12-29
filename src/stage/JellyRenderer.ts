@@ -15,6 +15,7 @@ export type PetBehaviorState =
   | 'nuzzle';
 
 export interface PetRenderPose {
+  mood?: import('../shared/companion').Mood;
   x: number;
   y: number;
   groundY: number;
@@ -155,8 +156,9 @@ export class JellyRenderer {
       case 'poked':
       case 'nuzzle':
       case 'dragged':
-      case 'knocked':
         return 'happy';
+      case 'knocked':
+        return 'idle';
       case 'attack_dash':
         return 'walk';
       case 'walk':
@@ -376,7 +378,7 @@ export class JellyRenderer {
     if (cfg.blushEnabled) {
       ctx.save();
       ctx.fillStyle =
-        pose.state === 'petted' || pose.state === 'nuzzle'
+        pose.state === 'petted' || pose.state === 'nuzzle' || pose.mood === 'shy'
           ? 'rgba(255, 105, 135, 0.72)'
           : 'rgba(255, 128, 150, 0.52)';
       const cheekOffset = halfSpan + eyeR * 0.72;
@@ -399,7 +401,8 @@ export class JellyRenderer {
       ctx.save();
       ctx.translate(ex, anchorY);
 
-      if (pose.state === 'petted' || pose.state === 'nuzzle') {
+      if (pose.state === 'petted' || pose.state === 'nuzzle' ||
+          (pose.mood === 'happy' && pose.state === 'idle' && Math.sin(pose.breathPhase * 1.5) > 0.5)) {
         // Happy ^ ^ eyes
         ctx.strokeStyle = '#231815';
         ctx.lineWidth = Math.max(2.2, eyeR * 0.34);
@@ -424,7 +427,7 @@ export class JellyRenderer {
           ctx.lineTo(eyeR * 0.65, eyeR * 0.55);
         }
         ctx.stroke();
-      } else if (pose.state === 'attack_windup' || pose.state === 'attack_dash') {
+      } else if (pose.state === 'attack_windup' || pose.state === 'attack_dash' || (pose.mood === 'angry' && pose.state !== 'sleep')) {
         // Fierce focused eyes with angled angry brows
         ctx.fillStyle = '#1e1918';
         ctx.beginPath();

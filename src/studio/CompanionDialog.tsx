@@ -1,0 +1,123 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Heart, PawPrint, Share2, X } from 'lucide-react';
+import type { PetProfile } from '../shared/types';
+import {
+  activities, cleanLines, levelOf, levels, moods, moodOf, normalizeProgress, personality, traits,
+  type Activity, type Personality, type ShareOptions,
+} from '../shared/companion';
+import './companion.css';
+
+interface Props {
+  pet: PetProfile;
+  share: boolean;
+  close: () => void;
+  notify: (text: string) => void;
+}
+
+export default function CompanionDialog({ pet, share, close, notify }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [trait, setTrait] = useState(personality(pet));
+  const [raw, setRaw] = useState((pet.customLines ?? []).join('\n'));
+  const [options, setOptions] = useState<ShareOptions>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [time, setTime] = useState(Date.now);
+  const p = pet.progress ?? normalizeProgress();
+  const lv = levelOf(p.points);
+  const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
+  const invalid = lines.length > 10 || lines.some(s => s.length > 60);
+  const days = Math.max(1, Math.floor((time - pet.createdAt) / 86400000) + 1);
+
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    const timer = window.setInterval(() => setTime(Date.now()), 1000);
+    return () => { clearInterval(timer); el.close(); };
+  }, []);
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (share) {
+        const res = await window.anypet.exportPetPack(pet.id, options);
+        if (res.canceled) return;
+        if (!res.ok) throw new Error(res.error || '导出失败，请重试。');
+        notify('已导出「' + pet.name + '」的分享包');
+      } else {
+        await window.anypet.patchPet(pet.id, { personality: trait, customLines: cleanLines(lines) });
+        notify('已保存「' + pet.name + '」的性格与台词');
+      }
+      close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败，请重试。');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fields = [
+    ['original', '原始照片', !!pet.originalImageDataUrl],
+    ['lines', '自定义台词', !!pet.customLines?.length],
+    ['progress', '亲密度与互动记录', !!pet.progress],
+  ] as const;
+
+  return (
+    <dialog className="companion" ref={dialog} aria-labelledby="companion-title"
+      onCancel={ev => { ev.preventDefault(); if (!busy) close(); }}>
+      <header>
+        <img src={pet.imageDataUrl} alt="" />
+        <div>
+          <small>{share ? '导出宠物分享包' : '宠物档案 · 陪伴第 ' + days + ' 天'}</small>
+          <h2 id="companion-title">{pet.name}</h2>
+        </div>
+        {!share && <span className="mood"><PawPrint size={14} />{moods[moodOf(p, time)]}</span>}
+        <button aria-label="关闭" disabled={busy} onClick={close}><X size={18} /></button>
+      </header>
+      <section>
+        {share ? <>
+          <h3>选择要分享的内容</h3>
+          <p>分享包包含桌宠形象、已有姿态、外观与性格。以下内容默认只留在本机。</p>
+          {fields.map(([key, label, available]) => (
+            <label key={key} className="share-option">
+              <input type="checkbox" disabled={!available} checked={!!options[key]}
+                onChange={e => setOptions({ ...options, [key]: e.target.checked })} />
+              {label}{!available && <small>暂无</small>}
+            </label>
+          ))}
+          <p>{options.original ? '对方将能查看你上传的原始照片，请确认照片适合分享。' :
+            '分享前请检查桌宠形象本身是否包含私人信息。'}</p>
+        </> : <>
+          <div className="bond">
+            <h3><Heart size={15} fill="currentColor" /> Lv.{lv}　{levels[lv - 1].name}</h3>
+            <span>亲密度 {p.points} / 100</span>
+          </div>
+          <progress aria-label="亲密度" value={p.points} max={100} />
+          <small>{lv === 5 ? '已解锁抱抱爱心雨' : '达到 ' + levels[lv].at + ' 点解锁「' + levels[lv].perk + '」'}
+           　·　每天首次互动额外 +3，同一动作每 30 秒 +1</small>
+          <div className="counts">{(Object.keys(activities) as Activity[]).map(key =>
+            <div key={key}><strong>{p.counts[key]}</strong><small>{activities[key]}</small></div>
+          )}</div>
+          <h3>性格</h3>
+          <div className="traits">{(Object.keys(traits) as Personality[]).map(key =>
+            <button key={key} aria-pressed={trait === key} onClick={() => setTrait(key)}>
+              <strong>{traits[key][0]}{trait === key && <Check size={15} />}</strong>
+              <small>{traits[key][1]}</small>
+            </button>
+          )}</div>
+          <label htmlFor="custom-lines">专属台词</label>
+          <textarea id="custom-lines" value={raw} rows={2} aria-invalid={invalid}
+            onChange={e => setRaw(e.target.value)} placeholder="每行一句，例如「铲屎官，开饭啦！」" />
+          <small className={invalid ? 'error' : ''}>戳戳、抚摸或主动问候时穿插使用。最多 10 句，每句 60 字。</small>
+        </>}
+        {error && <p role="alert" className="error">{error}</p>}
+      </section>
+      <footer>
+        <button disabled={busy} onClick={close}>取消</button>
+        <button className="primary" disabled={busy || (!share && invalid)} onClick={() => void submit()}>
+          {share ? <Share2 size={15} /> : <Check size={16} />}
+          {busy ? '处理中…' : share ? '选择保存位置' : '保存档案'}
+        </button>
+      </footer>
+    </dialog>
+  );
+}

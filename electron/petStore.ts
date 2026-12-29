@@ -10,12 +10,13 @@ import {
   PetProfile,
   PetReminderRule,
 } from '../src/shared/types';
+import { normalizeProgress, personality, type Progress } from '../src/shared/companion';
 import { createStarterPets } from './starterPets';
 
 const POSE_KEYS: PetPoseKey[] = ['idle', 'walk', 'sleep', 'happy'];
 
 interface StoredPetMeta
-  extends Omit<PetProfile, 'imageDataUrl' | 'poses' | 'originalImageDataUrl'> {
+  extends Omit<PetProfile, 'imageDataUrl' | 'poses' | 'originalImageDataUrl' | 'progress'> {
   imageFile: string;
   poseFiles?: Partial<Record<PetPoseKey, string>>;
   originalImageFile?: string;
@@ -111,12 +112,15 @@ export class PetStore {
   private baseDir: string;
   private petsDir: string;
   private stateFile: string;
+  private progressFile: string;
+  private progressTimer?: ReturnType<typeof setTimeout>;
   private state: AppStatePayload | null = null;
 
   constructor() {
     this.baseDir = path.join(app.getPath('userData'), 'anypet-data');
     this.petsDir = path.join(this.baseDir, 'pets');
     this.stateFile = path.join(this.baseDir, 'state.json');
+    this.progressFile = path.join(this.baseDir, 'progress.json');
     this.migrateLegacyDataIfNeeded();
   }
 
@@ -213,6 +217,29 @@ export class PetStore {
     }
   }
 
+  // The stage sends only completed events. Never re-encode pet images for these updates.
+  public saveProgress(id: string, progress: Progress): Progress | undefined {
+    const pet = this.loadState().pets.find(p => p.id === id && !p.clonedFrom);
+    if (!pet) return;
+    pet.progress = normalizeProgress(progress);
+    if (!this.progressTimer) this.progressTimer = setTimeout(() => this.flushProgress(), 2500);
+    return pet.progress;
+  }
+
+  public flushProgress(): void {
+    clearTimeout(this.progressTimer);
+    this.progressTimer = undefined;
+    if (!this.state) return;
+    const entries = this.state.pets.filter(p => !p.clonedFrom && p.progress).map(p => [p.id, p.progress]);
+    try {
+      const tmp = this.progressFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(entries)), 'utf8');
+      fs.renameSync(tmp, this.progressFile);
+    } catch (err) {
+      console.warn('[AnyPet] Could not save progress', err);
+    }
+  }
+
   private persistState(payload: AppStatePayload): void {
     this.ensureDirs();
     const stored: StoredStateFile = {
@@ -251,6 +278,7 @@ export class PetStore {
           originalImageFile = this.writeDataUrlToFile(`${pet.id}__orig`, pet.originalImageDataUrl);
         }
         const {
+          progress: _omitProgress,
           imageDataUrl: _omit,
           poses: _omitPoses,
           originalImageDataUrl: _omitOrig,
@@ -355,6 +383,18 @@ export class PetStore {
         sanitizedPets.push(pet);
       }
 
+      // An unreadable progress file must never reset a user's wardrobe.
+      try {
+        if (fs.existsSync(this.progressFile)) {
+          const records = JSON.parse(fs.readFileSync(this.progressFile, 'utf8'));
+          for (const pet of sanitizedPets) {
+            if (!pet.clonedFrom && records?.[pet.id]) pet.progress = normalizeProgress(records[pet.id]);
+          }
+        }
+      } catch (err) {
+        console.warn('[AnyPet] Could not read progress', err);
+      }
+      for (const pet of sanitizedPets) pet.personality = personality(pet);
       const loadedState: AppStatePayload = {
         pets: sanitizedPets,
         settings: {
@@ -404,9 +444,11 @@ export class PetStore {
     const nextPets = [...current.pets];
 
     if (idx >= 0) {
-      nextPets[idx] = pet;
+      // Editing a sprite should preserve independent settings and live progress.
+      const prev = current.pets[idx];
+      nextPets[idx] = { ...pet, personality: personality(prev), customLines: prev.customLines, progress: prev.progress };
     } else {
-      nextPets.unshift(pet);
+      nextPets.unshift({ ...pet, personality: personality(pet) });
     }
 
     const nextState: AppStatePayload = { ...current, pets: nextPets };
@@ -440,6 +482,11 @@ export class PetStore {
     };
     const nextPets = [...current.pets];
     nextPets[idx] = updated;
+    if (!prev.clonedFrom && (partial.personality || partial.customLines)) {
+      nextPets.forEach((p, i) => {
+        if (p.clonedFrom === id) nextPets[i] = { ...p, personality: updated.personality, customLines: updated.customLines };
+      });
+    }
 
     const nextState: AppStatePayload = { ...current, pets: nextPets };
     this.persistState(nextState);
@@ -459,6 +506,7 @@ export class PetStore {
     const nextState: AppStatePayload = { ...current, pets: nextPets };
     this.persistState(nextState);
     this.state = nextState;
+    if (removedIds.length) this.flushProgress();
     return nextState;
   }
 
@@ -479,6 +527,7 @@ export class PetStore {
       active: true,
       createdAt: Date.now(),
       clonedFrom: root.id,
+      progress: undefined,
       eyes: { ...source.eyes },
       poses: source.poses ? { ...source.poses } : undefined,
       originalImageDataUrl: undefined,
@@ -588,6 +637,7 @@ export class PetStore {
       createdAt: Date.now(),
     };
     const { state } = this.upsertPet(pet);
+    if (pet.progress) this.flushProgress();
     return { state, pet };
   }
 }

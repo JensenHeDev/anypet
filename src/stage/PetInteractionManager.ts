@@ -1,8 +1,22 @@
+import { moodOf, personality } from '../shared/companion';
 import type { PetProfile } from '../shared/types';
 import { ParticleSystem } from './ParticleSystem';
 import { PetEntity } from './PetEntity';
 
-type InteractionKind = 'attack' | 'nuzzle' | 'startle';
+type InteractionKind = 'attack' | 'nuzzle' | 'startle' | 'follow' | 'play' | 'sync';
+
+export function chooseInteraction(actor: PetEntity, roll: number): InteractionKind {
+  // Baseline: 20% ambush, 25% nuzzle, 10% prank, 20% play, 15% follow, 10% synchronized jump.
+  const trait = personality(actor.profile);
+  const mood = moodOf(actor.life.progress);
+  const attack = mood === 'angry' ? 0.38 : trait === 'timid' || trait === 'lazy' ? 0.05 :
+    trait === 'playful' ? 0.30 : 0.20;
+  if (roll < attack) return 'attack';
+  if (roll < (trait === 'clingy' ? 0.54 : 0.45)) return 'nuzzle';
+  if (roll < 0.55) return 'startle';
+  if (roll < (trait === 'curious' ? 0.65 : 0.75)) return 'play';
+  return roll < 0.9 ? 'follow' : 'sync';
+}
 
 interface ActiveInteraction {
   kind: InteractionKind;
@@ -11,6 +25,7 @@ interface ActiveInteraction {
   phase: 'approach' | 'windup' | 'dash' | 'execute';
   timer: number;
   retaliationDepth: number;
+  manual?: boolean;
 }
 
 interface PendingRetaliation {
@@ -34,10 +49,10 @@ export class PetInteractionManager {
     particles: ParticleSystem
   ): boolean {
     const actor = entities.get(actorId);
-    if (!actor) return false;
+    if (!actor || actor.reserved || actor.state === 'dragged') return false;
 
     const candidates = Array.from(entities.values()).filter(
-      (e) => e.profile.id !== actorId && e.state !== 'dragged'
+      (e) => e.profile.id !== actorId && !e.reserved && e.state !== 'dragged'
     );
     if (candidates.length === 0) return false;
 
@@ -50,7 +65,7 @@ export class PetInteractionManager {
 
     this.cancelInteractionsFor(actorId, entities);
     this.cancelInteractionsFor(target.profile.id, entities);
-    this.startAttack(actor, target, getSize, particles, 0);
+    this.startAttack(actor, target, getSize, particles, 0, true);
     return true;
   }
 
@@ -110,7 +125,7 @@ export class PetInteractionManager {
     }
   }
 
-  private isBusy(petId: string): boolean {
+  public isBusy(petId: string): boolean {
     return this.active.some((a) => a.actorId === petId || a.targetId === petId);
   }
 
@@ -122,14 +137,11 @@ export class PetInteractionManager {
     if (this.active.length >= 2) return;
 
     const available = Array.from(entities.values()).filter(
-      (e) => !this.isBusy(e.profile.id) && e.isAvailableForInteraction()
+      (e) => !this.isBusy(e.profile.id) && e.state !== 'sleep' && e.isAvailableForInteraction()
     );
     if (available.length < 2) return;
 
-    // Prefer non-sleeping pets as the initiator
-    const awake = available.filter((e) => e.state !== 'sleep');
-    const actorPool = awake.length > 0 ? awake : available;
-    const actor = actorPool[Math.floor(Math.random() * actorPool.length)];
+    const actor = available[Math.floor(Math.random() * available.length)];
 
     const targetPool = available.filter((e) => e.profile.id !== actor.profile.id);
     if (targetPool.length === 0) return;
@@ -142,26 +154,19 @@ export class PetInteractionManager {
     const pickIdx = Math.random() < 0.7 ? 0 : Math.floor(Math.random() * targetPool.length);
     const target = targetPool[pickIdx];
 
-    const roll = Math.random();
-    if (roll < 0.58) {
+    const kind = chooseInteraction(actor, Math.random());
+    if (kind === 'attack') {
       this.startAttack(actor, target, getSize, particles, 0);
-    } else if (roll < 0.84) {
-      this.active.push({
-        kind: 'nuzzle',
-        actorId: actor.profile.id,
-        targetId: target.profile.id,
-        phase: 'approach',
-        timer: 5.5,
-        retaliationDepth: 0,
-      });
+    } else if (kind === 'sync') {
+      for (const pet of [actor, target]) {
+        pet.celebrate();
+        pet.interactionCooldown = 4;
+        particles.emitHeart(pet.x, pet.y - getSize(pet.profile).height);
+      }
     } else {
       this.active.push({
-        kind: 'startle',
-        actorId: actor.profile.id,
-        targetId: target.profile.id,
-        phase: 'approach',
-        timer: 5.0,
-        retaliationDepth: 0,
+        kind, actorId: actor.profile.id, targetId: target.profile.id,
+        phase: 'approach', timer: kind === 'follow' ? 3 : 5.5, retaliationDepth: 0,
       });
     }
   }
@@ -171,7 +176,8 @@ export class PetInteractionManager {
     target: PetEntity,
     getSize: SizeGetter,
     particles: ParticleSystem,
-    retaliationDepth: number
+    retaliationDepth: number,
+    manual = false
   ): void {
     const actorSize = getSize(actor.profile);
     const targetSize = getSize(target.profile);
@@ -187,7 +193,7 @@ export class PetInteractionManager {
         targetId: target.profile.id,
         phase: 'windup',
         timer: 0.46,
-        retaliationDepth,
+        manual, retaliationDepth,
       });
     } else {
       actor.steerWalkToward(target.x, 4.5, target.y);
@@ -197,7 +203,7 @@ export class PetInteractionManager {
         targetId: target.profile.id,
         phase: 'approach',
         timer: 5.5,
-        retaliationDepth,
+        manual, retaliationDepth,
       });
     }
   }
@@ -216,7 +222,8 @@ export class PetInteractionManager {
       if (
         !actor ||
         !target ||
-        actor.state === 'dragged' ||
+        (!item.manual && (actor.state === 'sleep' || target.state === 'sleep')) ||
+        actor.reserved || target.reserved || actor.state === 'dragged' ||
         target.state === 'dragged'
       ) {
         actor?.cancelInteraction();
@@ -236,7 +243,21 @@ export class PetInteractionManager {
       item.timer -= dt;
       actor.setLookTarget({ x: target.x, y: target.y - targetSize.height * 0.55 });
 
-      if (item.kind === 'attack') {
+      if (item.kind === 'follow' || item.kind === 'play') {
+        const follow = item.kind === 'follow';
+        const gap = Math.max(62, (actorSize.width + targetSize.width) * (follow ? 0.62 : 0.45));
+        if (!actor.isAvailableForInteraction(true) || !target.isAvailableForInteraction(true) ||
+            item.timer <= 0 || dist <= gap) {
+          if (!follow && dist <= gap && actor.isAvailableForInteraction(true) && target.isAvailableForInteraction(true)) {
+            actor.celebrate();
+            target.celebrate();
+            particles.emitPoke(actor.x, actor.y - actorSize.height);
+          }
+          actor.setLookTarget(null);
+          actor.interactionCooldown = 3;
+          this.active.splice(i, 1);
+        } else actor.steerWalkToward(target.x, 0.55, target.y);
+      } else if (item.kind === 'attack') {
         if (item.phase === 'approach') {
           if (actor.state === 'falling' || actor.state === 'knocked' || actor.state === 'dizzy') {
             actor.cancelInteraction();
@@ -273,7 +294,9 @@ export class PetInteractionManager {
             actor.finishAttackBounce((dir === 1 ? -1 : 1) as 1 | -1, -dyRatio * 0.5);
 
             // Chance for victim to retaliate once it lands!
-            if (item.retaliationDepth < 1 && Math.random() < 0.42) {
+            const trait = personality(target.profile);
+            const retaliationChance = trait === 'proud' ? 0.72 : trait === 'timid' ? 0.08 : 0.25;
+            if (item.retaliationDepth < 1 && Math.random() < retaliationChance) {
               this.retaliations.push({
                 attackerId: target.profile.id,
                 targetId: actor.profile.id,
@@ -368,7 +391,8 @@ export class PetInteractionManager {
       if (ret.waitTimer <= 0) {
         this.retaliations.splice(i, 1);
         if (
-          !this.isBusy(ret.attackerId) &&
+          attacker.state !== 'sleep' && target.state !== 'sleep' &&
+          !attacker.reserved && !target.reserved && !this.isBusy(ret.attackerId) &&
           !this.isBusy(ret.targetId) &&
           attacker.state !== 'dragged' &&
           target.state !== 'dragged'

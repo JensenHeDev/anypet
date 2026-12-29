@@ -1,0 +1,53 @@
+.companion {
+  color-scheme: dark;
+  width: min(570px, 92vw);
+  max-height: calc(100vh - 36px);
+  padding: 0;
+  border: 1px solid #3b404e;
+  border-radius: 18px;
+  background: #191d27;
+  color: #f4f5fa;
+  font-size: 13px;
+  box-shadow: 0 22px 80px #0008;
+}
+.companion[open] { display: flex; flex-direction: column; }
+.companion::backdrop { background: #06080dbd; backdrop-filter: blur(4px); }
+.companion header, .companion footer, .companion .bond, .companion h3, .companion .mood,
+.companion button, .companion .share-option { display: flex; align-items: center; gap: 8px; }
+.companion header, .companion footer { padding: 14px 22px; }
+.companion header { gap: 14px; border-bottom: 1px solid #ffffff14; }
+.companion header div { flex: 1; min-width: 0; }
+.companion img { object-fit: contain; width: 54px; height: 54px; }
+.companion h2 { margin: 2px 0 0; font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.companion section { overflow: auto; padding: 16px 22px; }
+.companion h3, .companion label { font-size: 14px; font-weight: 650; margin: 0; }
+.companion small, .companion p { color: #b3bdcf; line-height: 1.6; font-size: 12px; }
+.companion .mood { color: #ffd1b8; padding: 5px 10px; background: #f8864b1f; border-radius: 18px; }
+.companion .bond { justify-content: space-between; color: #ffb08a; }
+.companion progress { width: 100%; height: 7px; border: none; margin: 10px 0 5px; }
+.companion progress::-webkit-progress-bar { background: #363c48; border-radius: 8px; }
+.companion progress::-webkit-progress-value { background: #ff915c; border-radius: 8px; }
+.companion .counts { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; margin: 15px 0 18px; }
+.companion .counts strong { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.companion .counts div + div { border-left: 1px solid #ffffff17; }
+.companion .traits { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 15px; }
+.companion button, .companion textarea, .companion .share-option {
+  font: inherit; color: inherit; padding: 8px 11px; border-radius: 9px; background: #ffffff06;
+  border: 1px solid #ffffff21; cursor: pointer;
+}
+.companion .traits button { display: grid; text-align: left; gap: 3px; padding: 9px; }
+.companion .traits strong { display: flex; justify-content: space-between; }
+.companion .traits small { font-size: 11.5px; }
+.companion button:hover { background: #ffffff12; }
+.companion button[aria-pressed=true] { background: #ff844b16; border-color: #ff905b; color: #ffb794; }
+.companion button:disabled { opacity: 0.55; cursor: default; }
+.companion textarea { display: block; resize: vertical; width: 100%; box-sizing: border-box; cursor: text; margin: 7px 0 4px; }
+.companion .share-option { margin: 8px 0; padding: 12px; }
+.companion .share-option small { margin-left: auto; }
+.companion input { accent-color: #ff935e; width: 16px; height: 16px; }
+.companion footer { border-top: 1px solid #ffffff14; justify-content: flex-end; }
+.companion footer button { padding: 9px 18px; }
+.companion .primary { background: #ff915c; font-weight: 700; color: #171922; }
+.companion .primary:hover { background: #ffab82; }
+.companion .error { color: #ffa9ad; }
+.companion :focus-visible { outline: 2px solid #ffc6a6; outline-offset: 2px; }

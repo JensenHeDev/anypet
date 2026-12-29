@@ -92,6 +92,7 @@ export function createStarterPets(now = Date.now()): PetProfile[] {
     {
       id: 'starter-orange-cat',
       name: '橘团子',
+      personality: 'clingy',
       imageDataUrl: svgToDataUrl(ORANGE_CAT_SVG),
       width: 280,
       height: 280,
@@ -114,6 +115,7 @@ export function createStarterPets(now = Date.now()): PetProfile[] {
     {
       id: 'starter-cozy-mug',
       name: '打工保温杯',
+      personality: 'lazy',
       imageDataUrl: svgToDataUrl(COZY_MUG_SVG),
       width: 260,
       height: 260,

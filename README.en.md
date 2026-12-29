@@ -55,6 +55,10 @@
 
 ## ✨ Core Features
 
+- **Personalities and bonding.** Right-click a pet or visit the wardrobe to open 性格与档案. Choose a personality, add up to ten custom lines and follow five levels of bonding. Progress stays on the device and never decays. Temporary clones earn no points.
+- **Desktop toys.** Choose a ball, snack or cardboard box under 陪它玩. Drag a toy to move it, click the ball to throw it again, or right-click the toy to put it away. Only one toy is active at a time. Double-click a pet to hop twice, hold for a hug, or toss it toward another pet for chain collisions.
+- **Sharing controls.** The displayed image, poses, personality and appearance travel with the pet. The original photo, custom lines and progress are opt-in. Check the visible image itself for private information before sharing.
+
 - **🖼️ Anything to Pet (Offline AI Cutout)**: Drag & drop photos, click to upload, or press `Ctrl+V` to paste screenshots (plus CLI auto-import). Built-in ONNX/WASM offline AI background removal, solid-color keyout, and eraser/restore brushes — works 100% offline.
 - **🎬 AI 4-Pose Sprite Sheets & 4 Art Styles**: One-click redraw into a **2×2 four-pose sprite sheet (Idle / Walk / Sleep / Happy)** or single die-cut sticker across **Chibi Sticker, 3D Clay Toy, Moe Anime, and 16-bit Pixel Sprite**. Supports **Gemini, OpenAI-compatible, Volcengine (Doubao Seedream), and DashScope (Qwen)**.
   - **Source Photo Lock**: Always redraws from your immutable original photo to prevent drift across style switches.
@@ -73,7 +77,7 @@
 ### 1. Installation
 
 #### Option A: Windows Installer (Recommended)
-1. Download the latest `万物桌宠 AnyPet-Setup-1.3.1.exe` from [GitHub Releases](https://github.com/JensenHeDev/anypet/releases) and install.
+1. Download the latest Windows installer from [GitHub Releases](https://github.com/JensenHeDev/anypet/releases) and install.
 2. Pets appear immediately on your desktop alongside a system tray icon. Future updates can be checked, downloaded in the background, and installed directly inside the app.
 
 #### Option B: Build from Source

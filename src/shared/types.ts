@@ -1,3 +1,5 @@
+import type { Personality, Progress, ShareOptions } from './companion';
+
 export type EyeStyle = 'cute' | 'googly' | 'sleepy';
 export type Liveliness = 'calm' | 'normal' | 'hyper';
 export type MovementMode = 'roam' | 'ground';
@@ -53,6 +55,9 @@ export interface PetProfile {
   height: number;
   scale: number;
   liveliness: Liveliness;
+  personality?: Personality;
+  customLines?: string[];
+  progress?: Progress;
   outlineEnabled: boolean;
   flipOnWalk: boolean;
   eyes: EyeAccessoryConfig;
@@ -132,6 +137,8 @@ export interface GlobalSettings {
   soundEnabled: boolean;
   groundOffset: number;
   petInteractionsEnabled?: boolean;
+  autonomousEnabled?: boolean;
+  collisionsEnabled?: boolean;
   movementMode?: MovementMode;
   aiCartoon?: AiCartoonSettings;
   /** Main pet IDs hidden by one-click stow so they can be restored together */
@@ -162,7 +169,7 @@ export interface AutoImportPayload {
   autoDeploy: boolean;
 }
 
-export type StudioModalTarget = 'update' | 'guide' | 'reminders' | 'whatsnew';
+export type StudioModalTarget = `profile:${string}` | 'update' | 'guide' | 'reminders' | 'whatsnew';
 
 export interface AnyPetBridge {
   getState: () => Promise<AppStatePayload>;
@@ -180,7 +187,10 @@ export interface AnyPetBridge {
   duplicatePet: (id: string) => Promise<AppStatePayload>;
   stowAllPets: () => Promise<AppStatePayload>;
   restoreStowedPets: () => Promise<AppStatePayload>;
-  exportPetPack: (petId: string) => Promise<PetPackActionResult>;
+  saveProgress: (id: string, progress: Progress) => void;
+  onProgress: (cb: (id: string, progress: Progress) => void) => () => void;
+  openProfile: (petId: string) => Promise<void>;
+  exportPetPack: (petId: string, options?: ShareOptions) => Promise<PetPackActionResult>;
   importPetPack: () => Promise<PetPackActionResult>;
   updateSettings: (partial: Partial<GlobalSettings>) => Promise<AppStatePayload>;
   testPetBubble: (payload: StageBubblePayload) => Promise<void>;

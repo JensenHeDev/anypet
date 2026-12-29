@@ -1,3 +1,4 @@
+import type { Progress, ShareOptions } from '../src/shared/companion';
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppStatePayload,
@@ -59,8 +60,15 @@ contextBridge.exposeInMainWorld('anypet', {
   duplicatePet: (id: string): Promise<AppStatePayload> => ipcRenderer.invoke('pet:duplicate', id),
   stowAllPets: (): Promise<AppStatePayload> => ipcRenderer.invoke('pet:stow-all'),
   restoreStowedPets: (): Promise<AppStatePayload> => ipcRenderer.invoke('pet:restore-stowed'),
-  exportPetPack: (petId: string): Promise<PetPackActionResult> =>
-    ipcRenderer.invoke('pet:export-pack', petId),
+  saveProgress: (id: string, progress: Progress) => ipcRenderer.send('pet:progress', id, progress),
+  onProgress: (cb: (id: string, progress: Progress) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, id: string, progress: Progress) => cb(id, progress);
+    ipcRenderer.on('pet:progress', handler);
+    return () => ipcRenderer.removeListener('pet:progress', handler);
+  },
+  openProfile: (petId: string): Promise<void> => ipcRenderer.invoke('studio:profile', petId),
+  exportPetPack: (petId: string, options?: ShareOptions): Promise<PetPackActionResult> =>
+    ipcRenderer.invoke('pet:export-pack', petId, options),
   importPetPack: (): Promise<PetPackActionResult> => ipcRenderer.invoke('pet:import-pack'),
   updateSettings: (partial: Partial<GlobalSettings>): Promise<AppStatePayload> =>
     ipcRenderer.invoke('settings:update', partial),

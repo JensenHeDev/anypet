@@ -27,6 +27,8 @@ import type {
   UpdateStatePayload,
 } from '../shared/types';
 import { GITHUB_REPO_URL, compareSemver } from '../shared/changelog';
+import CompanionDialog from './CompanionDialog';
+import { personality, traits, levelOf } from '../shared/companion';
 import CutoutEditor from './CutoutEditor';
 import GuideModal from './GuideModal';
 import RemindersModal from './RemindersModal';
@@ -57,7 +59,11 @@ export default function StudioApp() {
   });
   const [editingPet, setEditingPet] = useState<PetProfile | null>(null);
   const [autoImport, setAutoImport] = useState<AutoImportPayload | null>(null);
-  const [activeModal, setActiveModal] = useState<StudioModalTarget | null>(null);
+  const [sharingId, setSharingId] = useState<string>();
+  const [activeModal, setActiveModal] = useState<StudioModalTarget | null>(() => {
+    const id = new URLSearchParams(window.location.search).get('profile');
+    return id ? `profile:${id}` : null;
+  });
   const [whatsNewMode, setWhatsNewMode] = useState<'post-update' | 'history'>('history');
   const [whatsNewPrevVersion, setWhatsNewPrevVersion] = useState<string | undefined>(undefined);
   const [wardrobeToast, setWardrobeToast] = useState<{ text: string; isError?: boolean } | null>(
@@ -65,7 +71,7 @@ export default function StudioApp() {
   );
   const [updateState, setUpdateState] = useState<UpdateStatePayload>({
     stage: 'idle',
-    currentVersion: '1.3.1',
+    currentVersion: '1.4.0',
   });
 
   const showWardrobeToast = (text: string, isError = false) => {
@@ -112,6 +118,10 @@ export default function StudioApp() {
       if (mounted) setState(next);
     });
 
+    const offProgress = window.anypet.onProgress((id, progress) => {
+      setState(curr => ({ ...curr, pets: curr.pets.map(p => p.id === id ? { ...p, progress } : p) }));
+    });
+
     const offUpdate = window.anypet.onUpdateState((next) => {
       if (mounted) setUpdateState(next);
     });
@@ -121,6 +131,7 @@ export default function StudioApp() {
       if (modal === 'whatsnew') {
         setWhatsNewMode('history');
       }
+      setSharingId(undefined);
       setActiveModal(modal);
     });
 
@@ -142,6 +153,7 @@ export default function StudioApp() {
       mounted = false;
       offAutoImport();
       offState();
+      offProgress();
       offUpdate();
       offOpenModal();
       offEdit();
@@ -210,15 +222,8 @@ export default function StudioApp() {
     setActiveModal(null);
   };
 
-  const handleExportPack = async (pet: PetProfile) => {
-    const res = await window.anypet.exportPetPack(pet.id);
-    if (res.canceled) return;
-    if (res.ok) {
-      showWardrobeToast(`已导出「${pet.name}」宠物分享包！`);
-    } else {
-      showWardrobeToast(res.error || '导出宠物包失败', true);
-    }
-  };
+  const profileId = activeModal?.startsWith('profile:') ? activeModal.slice('profile:'.length) : undefined;
+  const dialogPet = mainPets.find(p => p.id === (sharingId ?? profileId));
 
   return (
     <div
@@ -256,7 +261,7 @@ export default function StudioApp() {
               万物桌宠 AnyPet
             </div>
             <div style={{ fontSize: 12, color: '#94a3b8' }}>
-              桌面正在活跃：{activeCount} 只 · 左键拎起抛甩 / 来回抚摸头顶 / 右键调体型
+              桌面正在活跃：{activeCount} 只 · 双击连跳 / 长按抱抱 / 右键陪它玩
             </div>
           </div>
         </div>
@@ -682,6 +687,11 @@ export default function StudioApp() {
                   </button>
                 </div>
 
+                <button onClick={() => setActiveModal(`profile:${pet.id}`)}
+                  style={{ ...cardSubBtnStyle, flex: 'none', justifyContent: 'space-between', padding: '8px 10px' }}>
+                  <span>性格与档案 · {traits[personality(pet)][0]}</span>
+                  <span style={{ color: '#ffb690' }}>Lv.{levelOf(pet.progress?.points ?? 0)}　›</span>
+                </button>
                 <div style={{ display: 'flex', gap: 5 }}>
                   <button
                     onClick={() => {
@@ -700,7 +710,7 @@ export default function StudioApp() {
                   </button>
                   <button
                     title="导出为 .anypet 分享包发送给朋友"
-                    onClick={() => void handleExportPack(pet)}
+                    onClick={() => setSharingId(pet.id)}
                     style={cardSubBtnStyle}
                   >
                     <Share2 size={12} /> 导出
@@ -721,6 +731,11 @@ export default function StudioApp() {
       </div>
 
       {/* Modals */}
+      {dialogPet && (sharingId || activeModal?.startsWith('profile:')) && (
+        <CompanionDialog key={sharingId ? 'share:' + sharingId : activeModal}
+          pet={dialogPet} share={!!sharingId} notify={showWardrobeToast}
+          close={() => { setSharingId(undefined); setActiveModal(null); }} />
+      )}
       {activeModal === 'reminders' && (
         <RemindersModal
           bubblesEnabled={state.settings.bubblesEnabled ?? true}

@@ -27,6 +27,7 @@ import type {
   StudioModalTarget,
   UpdateStatePayload,
 } from '../src/shared/types';
+import { cleanLines, normalizeProgress, packPet, personality, type Progress, type ShareOptions } from '../src/shared/companion';
 import { DEFAULT_AI_CARTOON, PetStore } from './petStore';
 import { cartoonizeWithAi } from './cartoonService';
 import { UpdateService } from './updateService';
@@ -343,8 +344,10 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
     studioWin?.focus();
   });
 
-  studioWin.loadURL(getViewUrl('studio'));
-  if (editPetId || openModal) {
+  // A newly opened studio may finish loading before the lazy React view subscribes.
+  const profileId = openModal?.startsWith('profile:') ? openModal.slice('profile:'.length) : '';
+  studioWin.loadURL(getViewUrl('studio') + (profileId ? '&profile=' + encodeURIComponent(profileId) : ''));
+  if (editPetId || (openModal && !profileId)) {
     studioWin.webContents.once('did-finish-load', () => {
       if (editPetId) {
         studioWin?.webContents.send('studio:edit-pet', editPetId);
@@ -545,7 +548,18 @@ function setupIpc(): void {
     return state;
   });
 
-  ipcMain.handle('pet:export-pack', async (_e, petId: string): Promise<PetPackActionResult> => {
+  ipcMain.handle('studio:profile', (_e, petId: string) => {
+    const pet = petStore.loadState().pets.find(p => p.id === petId);
+    if (pet) openStudioWindow(undefined, `profile:${pet.clonedFrom ?? pet.id}`);
+  });
+
+  ipcMain.on('pet:progress', (event, id: string, progress: Progress) => {
+    if (event.sender !== stageWin?.webContents) return;
+    const saved = petStore.saveProgress(id, progress);
+    if (saved && studioWin && !studioWin.isDestroyed()) studioWin.webContents.send('pet:progress', id, saved);
+  });
+
+  ipcMain.handle('pet:export-pack', async (_e, petId: string, options?: ShareOptions): Promise<PetPackActionResult> => {
     try {
       const { pets } = petStore.loadState();
       const found = pets.find((p) => p.id === petId);
@@ -573,19 +587,7 @@ function setupIpc(): void {
         format: 'anypet-pack',
         version: 1,
         exportedAt: Date.now(),
-        pet: {
-          name: target.name,
-          imageDataUrl: target.imageDataUrl,
-          originalImageDataUrl: target.originalImageDataUrl,
-          poses: target.poses,
-          width: target.width,
-          height: target.height,
-          scale: target.scale,
-          liveliness: target.liveliness,
-          outlineEnabled: target.outlineEnabled,
-          flipOnWalk: target.flipOnWalk,
-          eyes: target.eyes,
-        },
+        pet: packPet(target, options),
       };
       fs.writeFileSync(res.filePath, JSON.stringify(pack), 'utf8');
       return { ok: true, filePath: res.filePath, petName: target.name };
@@ -629,6 +631,9 @@ function setupIpc(): void {
       const { state, pet } = petStore.importPetProfile({
         name: (p.name || '导入萌宠').slice(0, 20),
         imageDataUrl,
+        personality: personality({ personality: p.personality, liveliness: p.liveliness ?? 'normal' }),
+        customLines: cleanLines(p.customLines),
+        progress: p.progress ? normalizeProgress(p.progress) : undefined,
         originalImageDataUrl:
           typeof p.originalImageDataUrl === 'string' &&
           p.originalImageDataUrl.startsWith('data:image/')
@@ -760,6 +765,7 @@ app.on('second-instance', (_event, commandLine) => {
 });
 
 app.on('before-quit', () => {
+  petStore.flushProgress();
   isQuitting = true;
 });
 

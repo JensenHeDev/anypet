@@ -1,3 +1,5 @@
+import { moodOf, personality } from '../shared/companion';
+import { Companion } from './Companion';
 import type { Liveliness, MovementMode, PetProfile } from '../shared/types';
 import type { PetBehaviorState, PetRenderPose } from './JellyRenderer';
 import { ParticleSystem } from './ParticleSystem';
@@ -29,6 +31,12 @@ const LIVELINESS_CONFIG: Record<
 
 export class PetEntity {
   public profile: PetProfile;
+  public readonly life: Companion;
+  public reserved = false;
+  private celebration = 0;
+  private hugging = false;
+  private strokeTime = 0;
+  private lastStrokeAt = -Infinity;
   public x: number;
   public y: number;
   public vx = 0;
@@ -95,6 +103,7 @@ export class PetEntity {
     movementMode: MovementMode = 'ground'
   ) {
     this.profile = profile;
+    this.life = new Companion(profile);
     this.stageWidth = stageWidth;
     this.groundY = groundY;
     this.movementMode = movementMode;
@@ -203,6 +212,53 @@ export class PetEntity {
     this.idleNoInteractTimer = 0;
   }
 
+  public rest(seconds = 1.6): void {
+    this.lookTarget = this.roamTarget = null;
+    this.vx = this.vy = this.hopLift = this.hopLiftVel = 0;
+    this.strokeTime = this.celebration = this.idleNoInteractTimer = 0;
+    this.hugging = false;
+    if (this.movementMode === 'ground') this.y = this.groundY;
+    this.state = 'idle';
+    this.stateTimer = seconds;
+  }
+
+  public stretch(): void {
+    this.scaleYSpring.value = 0.82;
+    this.scaleYSpring.velocity = 4.2;
+    this.bendXSpring.velocity = this.facing * 180;
+  }
+
+  public nap(): void {
+    this.rest();
+    this.state = 'sleep';
+    const hour = new Date().getHours();
+    this.stateTimer = (12 + Math.random() * 16) * (personality(this.profile) === 'lazy' ? 1.6 : 1)
+      * (hour >= 22 || hour < 7 ? 1.4 : 1);
+    this.sleepParticleTimer = 0.25;
+  }
+
+  public celebrate(): void {
+    this.rest();
+    this.state = 'petted';
+    this.pettedTimeout = this.celebration = 0.84;
+    this.stretch();
+  }
+
+  public retreat(fromX = this.x - this.facing): void {
+    this.rest();
+    const dir = this.x < 130 ? 1 : this.x > this.stageWidth - 130 ? -1 : this.x < fromX ? -1 : 1;
+    this.steerWalkToward(this.x + 165 * dir, 1.3, this.y);
+    this.interactionCooldown = 3;
+    this.stretch();
+  }
+
+  public hug(particles: ParticleSystem, height: number): void {
+    this.hugging = true;
+    const count = this.life.progress.points >= 100 ? 8 : 3;
+    for (let i = 0; i < count; i++) particles.emitHeart(this.x + (Math.random() - 0.5) * 65, this.y - height * 0.88);
+    soundEffects.playPurr();
+  }
+
   public startDrag(cursorX: number, cursorY: number): void {
     this.lookTarget = null;
     this.roamTarget = null;
@@ -211,6 +267,8 @@ export class PetEntity {
       this.hopLift = 0;
       this.hopLiftVel = 0;
     }
+    this.hugging = false;
+    this.celebration = 0;
     this.state = 'dragged';
     this.dragOffsetX = this.x - cursorX;
     this.dragOffsetY = this.y - cursorY;
@@ -227,6 +285,7 @@ export class PetEntity {
 
   public moveDrag(cursorX: number, cursorY: number, dt: number): void {
     if (this.state !== 'dragged') return;
+    this.hugging = false;
     const prevX = this.x;
     const prevY = this.y;
     const targetX = Math.max(40, Math.min(this.stageWidth - 40, cursorX + this.dragOffsetX));
@@ -253,7 +312,9 @@ export class PetEntity {
     }
   }
 
-  public endDrag(particles: ParticleSystem): void {
+  public endDrag(particles: ParticleSystem, paused = false): void {
+    if (paused) this.dragVelX = this.dragVelY = 0;
+    this.hugging = false;
     if (this.state !== 'dragged') return;
 
     if (this.movementMode === 'roam') {
@@ -302,10 +363,10 @@ export class PetEntity {
       return;
     }
 
-    if (this.y < this.groundY - 4) {
+    if (this.y < this.groundY - 4 || Math.abs(this.dragVelX) > 260) {
       this.state = 'falling';
       this.vx = this.dragVelX * 0.72;
-      this.vy = this.dragVelY * 0.65;
+      this.vy = this.y >= this.groundY - 4 ? -280 : this.dragVelY * 0.65;
     } else {
       this.y = this.groundY;
       this.state = 'idle';
@@ -338,7 +399,7 @@ export class PetEntity {
   }
 
   public isAvailableForInteraction(ignoreCooldown = false): boolean {
-    if (!ignoreCooldown && this.interactionCooldown > 0) return false;
+    if (this.reserved || (!ignoreCooldown && this.interactionCooldown > 0)) return false;
     return this.state === 'idle' || this.state === 'walk' || this.state === 'sleep';
   }
 
@@ -358,8 +419,8 @@ export class PetEntity {
     if (this.state !== 'walk') {
       this.state = 'walk';
       this.hopPhase = 0;
-    }
-    this.stateTimer = Math.max(this.stateTimer, duration);
+      this.stateTimer = duration;
+    } else this.stateTimer = Math.max(this.stateTimer, duration);
   }
 
   public startAttackWindup(targetX: number, particles: ParticleSystem, petHeight: number): void {
@@ -532,7 +593,7 @@ export class PetEntity {
   }
 
   public notifyHoverMove(cursorX: number, cursorY: number, petHeight: number, particles: ParticleSystem): void {
-    if (this.state === 'dragged' || this.state === 'falling') return;
+    if (this.reserved || !['idle', 'walk', 'sleep', 'petted', 'poked'].includes(this.state)) return;
     const isUpperHalf = cursorY <= this.y - this.hopLift - petHeight * 0.42;
     if (!isUpperHalf) {
       this.strokeDistance = 0;
@@ -540,6 +601,12 @@ export class PetEntity {
       return;
     }
 
+    const now = performance.now();
+    if (now - this.lastStrokeAt > 650) {
+      this.strokeReversals = this.strokeDistance = this.lastHoverDir = 0;
+      this.lastHoverX = cursorX;
+    }
+    this.lastStrokeAt = now;
     const dx = cursorX - this.lastHoverX;
     this.lastHoverX = cursorX;
     if (Math.abs(dx) < 2) return;
@@ -552,6 +619,7 @@ export class PetEntity {
     this.lastHoverDir = dir;
 
     if (this.strokeDistance > 45 && this.strokeReversals >= 2) {
+      if (this.state !== 'petted') this.rest();
       this.state = 'petted';
       this.pettedTimeout = 0.45;
       this.idleNoInteractTimer = 0;
@@ -644,6 +712,10 @@ export class PetEntity {
         targetScaleY = 1.08 + Math.min(0.14, Math.abs(this.dragVelY) / 1800);
         targetBendX = Math.max(-46, Math.min(46, -this.dragVelX * 0.045));
         targetTilt = Math.max(-0.28, Math.min(0.28, -this.dragVelX * 0.00025));
+        if (this.hugging) {
+          targetScaleY = 0.9 + Math.sin(this.breathPhase * 3) * 0.04;
+          targetTilt = 0.08 * Math.sin(this.breathPhase * 2);
+        }
         stiffness = 190;
         damping = 10;
         break;
@@ -795,12 +867,21 @@ export class PetEntity {
 
       case 'petted': {
         this.pettedTimeout -= dt;
+        if (this.celebration > 0) {
+          this.celebration = Math.max(0, this.celebration - dt);
+          const lift = 36 * Math.abs(Math.sin(this.celebration / 0.84 * Math.PI * 2));
+          if (this.movementMode === 'ground') this.y = this.groundY - lift;
+          else this.hopLift = lift;
+        } else if (this.pettedTimeout < 1) {
+          this.strokeTime += dt;
+        }
         targetScaleY = 0.92 + Math.sin(this.breathPhase * 2.2) * 0.04;
         targetBendX = Math.sin(this.breathPhase * 2.5) * 9;
         targetTilt = Math.sin(this.breathPhase * 2.5) * 0.05;
         if (this.pettedTimeout <= 0) {
-          this.state = 'idle';
-          this.stateTimer = 2.2;
+          if (this.strokeTime >= 3) this.nap();
+          else this.rest(2.2);
+          this.strokeTime = 0;
         }
         break;
       }
@@ -818,6 +899,12 @@ export class PetEntity {
       }
 
       case 'sleep': {
+        this.stateTimer -= dt;
+        if (this.stateTimer <= 0) {
+          this.rest(2.8);
+          this.stretch();
+          break;
+        }
         targetScaleY = 0.88 + Math.sin(this.breathPhase) * 0.025;
         targetTilt = 0.04;
         this.sleepParticleTimer -= dt;
@@ -1127,7 +1214,7 @@ export class PetEntity {
           targetTilt = Math.sin(this.hopPhase) * 0.075 + (this.vx / Math.max(80, cfg.speed)) * 0.04;
           targetBendX = -this.facing * 5;
 
-          const arrived = !this.roamTarget.isInteraction && dist < 26;
+          const arrived = dist < 26;
           if ((arrived || this.stateTimer <= 0) && hopSin < 0.28) {
             this.hopLift = 0;
             this.vx = 0;
@@ -1171,9 +1258,9 @@ export class PetEntity {
         targetScaleY = 1 + Math.sin(this.breathPhase) * 0.015;
         targetTilt = Math.sin(this.breathPhase * 0.5) * 0.018;
 
-        if (this.idleNoInteractTimer > cfg.sleepAfter) {
-          this.state = 'sleep';
-          this.sleepParticleTimer = 0.3;
+        if (this.reserved) break;
+        if (this.idleNoInteractTimer > cfg.sleepAfter * (personality(this.profile) === 'lazy' ? 0.72 : 1)) {
+          this.nap();
           break;
         }
 
@@ -1272,7 +1359,8 @@ export class PetEntity {
       breathPhase: this.breathPhase,
       hopPhase: this.hopPhase,
       facing: this.facing,
-      state: this.state,
+      state: this.hugging ? 'petted' : this.state,
+      mood: moodOf(this.life.progress),
       blinkOpen,
       eyeLookX: this.eyeLookX,
       eyeLookY: this.eyeLookY,

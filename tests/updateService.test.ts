@@ -6,6 +6,7 @@ import path from 'node:path';
 import { UpdateService, GITHUB_RELEASES_API, GITHUB_LATEST_WEB, GITHUB_RAW_PACKAGE_JSON } from '../electron/updateService';
 import { assetUrl, checksumFor, installerName, MANIFEST, RELEASES_PAGE } from '../electron/updateIntegrity';
 import type { UpdateStatePayload } from '../src/shared/types';
+import { updatePromptDue } from '../src/shared/updatePrompt';
 
 const version = '1.4.2';
 const name = 'AnyPet-Setup-1.4.2.exe';
@@ -57,6 +58,32 @@ function fixture(t: TestContext, dev = false) {
   };
   return { directory, file, requests, states, starts, reveals, routes, service, install, blocked, release, asset };
 }
+
+test('only an actionable background release prompts, once per version in 24 hours', async t => {
+  const f = fixture(t);
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const seen = { lastUpdatePromptVersion: version, lastUpdatePromptAt: now };
+  const check = () => f.service.checkForUpdates({ silent: true });
+  f.release.tag_name = 'v1.4.1';
+  assert.equal(updatePromptDue(await check(), {}), false);
+  f.release.tag_name = 'v' + version;
+  f.asset.name = 'other.exe';
+  assert.equal(updatePromptDue(await check(), {}), false);
+  f.asset.name = name;
+  const found = await check();
+  assert.equal(updatePromptDue(found, {}), true);
+  assert.equal(updatePromptDue(found, seen, now + day - 1), false);
+  assert.equal(updatePromptDue(found, seen, now + day), true);
+  assert.equal(updatePromptDue(found, { ...seen, lastUpdatePromptVersion: '1.4.1' }, now), true);
+  assert.equal(updatePromptDue(found, seen, now - 1), true, 'clock rollback');
+  assert.equal(updatePromptDue({ ...found, stage: 'error' }, {}), false);
+  const ready = await f.service.downloadUpdate();
+  assert.equal(updatePromptDue(ready, seen, now + 1000), false, 'no second prompt after download');
+  assert.equal(updatePromptDue(await check(), {}), true, 'verified cache on next launch');
+  assert.equal(updatePromptDue(await f.service.checkForUpdates(), {}), false, 'manual check');
+  assert.equal(f.starts.length, 0);
+});
 
 test('version-bound official URLs and unambiguous SHA256SUMS entries', () => {
   assert.equal(installerName(version), name);

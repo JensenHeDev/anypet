@@ -31,6 +31,7 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     sent = [];
     webContents = { send: (...message) => this.sent.push(message), mainFrame: {} };
     loadURL(url) {
+      this.url = url;
       if (url.includes('view=stage')) { stage = this; stages++; }
       else if (url.includes('view=studio')) studio = this;
       else assert.fail('unexpected startup view');
@@ -81,7 +82,11 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   const electron = require.resolve('electron');
   require.cache[electron] = { exports: host, loaded: true };
   t.after(() => { delete require.cache[electron]; });
-  t.mock.method(global, 'fetch', async () => { throw Error('offline'); });
+  let release;
+  t.mock.method(global, 'fetch', async url => {
+    if (release && url.endsWith('/releases/latest')) return Response.json(release);
+    throw Error('offline');
+  });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let wall = new Date(2026, 0, 5, 8, 0).getTime();
   let steady = performance.now();
@@ -350,8 +355,24 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   assert.equal(await current, 'started');
   assert.deepEqual(get().days, [], 'manual placement never grants a completion');
   assert.doesNotMatch(JSON.stringify([...stage.sent, ...studio.sent]), /recentActions|lastPlayedAt|milestones|recording|invitations/);
-  item('检查更新').click();
+  await t.test('startup discovery reaches the workshop once without forcing a tray notification', async () => {
+    const { installerName, assetUrl } = require(path.join(root, 'dist-electron/electron/updateIntegrity.js'));
+    const version = app.getVersion().replace(/\d+$/, n => String(Number(n) + 1));
+    const name = installerName(version);
+    release = { tag_name: 'v' + version, assets: [{ name, browser_download_url: assetUrl(version, name) }] };
+    t.mock.timers.tick(2500); // The replay expiry above advanced the first 2.5s.
+    await new Promise(resolve => setImmediate(resolve));
+    const results = studio.sent.filter(([channel]) => channel === 'update:state');
+    assert.equal(results.length, 1);
+    assert.equal(results[0][1].fromBackgroundCheck, true);
+    assert.equal(results[0][1].stage, 'available');
+    assert.equal(notifications.length, 0);
+    assert.equal(item('发现新版本').label.includes(version), true);
+  });
+  item('发现新版本').click();
   assert.deepEqual(studio.sent.at(-1), ['studio:open-modal', 'update']);
+  const published = release;
+  release = undefined;
   const update = await actions.get('update:check')({}, { silent: false });
   assert.equal(update.stage, 'error');
 
@@ -597,6 +618,19 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     wake(60);
     assert.deepEqual(bodies().slice(first), ['午夜']);
     assert.deepEqual(stage.sent.slice(stowed).filter(([c]) => c === 'stage:bubble').map(([, b]) => b.text), ['午夜']);
+  });
+  await t.test('closed studio uses one notification and opens the update center only on click', async () => {
+    const first = notifications.length;
+    const previous = studio;
+    studio.emit('closed');
+    release = published;
+    for (let i = 0; i < 2; i++) await actions.get('update:check')({}, { silent: true });
+    assert.equal(notifications.length, first + 1);
+    assert.equal(studio, previous);
+    assert.equal(read().settings.lastUpdatePromptVersion, undefined);
+    notifications[first].emit('click');
+    assert.notEqual(studio, previous);
+    assert.equal(new URL(studio.url).searchParams.get('update'), '1');
   });
   item('退出').click();
   assert.equal(shortcuts.size, 0);

@@ -61,6 +61,7 @@ type ActiveToolMode = CutoutMode | 'cartoon';
 
 interface CutoutEditorProps {
   visible: boolean;
+  onEditingChange: (editing: boolean) => void;
   editingPet: PetProfile | null;
   autoImport: AutoImportPayload | null;
   aiCartoonSettings?: AiStatus;
@@ -301,6 +302,7 @@ const EYE_STYLE_OPTIONS: { value: EyeStyle; label: string }[] = [
 
 export default function CutoutEditor({
   visible,
+  onEditingChange,
   editingPet,
   autoImport,
   aiCartoonSettings,
@@ -1634,6 +1636,8 @@ export default function CutoutEditor({
 
   const editorBusy = !!processingText || documentBusy;
   const isBusy = editorBusy || !!poseDialog;
+  const editing = hasImage || isBusy || isDraggingFile || showDrafts || showApiConfig || !!redraw;
+  useLayoutEffect(() => { onEditingChange(editing); }, [editing, onEditingChange]);
   const poseLabel = PET_POSE_META.find(meta => meta.key === selectedPose)!.label;
   const poseCanvas = poseCanvasesRef.current[selectedPose];
   const poseSize = poseCanvasesRef.current.idle ?? poseCanvas;

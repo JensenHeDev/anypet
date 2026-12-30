@@ -302,7 +302,7 @@ export class UpdateService {
       this.target = undefined;
       this.emit({
         stage: 'checking', error: undefined, downloadedPath: undefined, assetName: undefined,
-        latestVersion: undefined, releaseUrl: GITHUB_RELEASES_PAGE, releaseNotes: undefined,
+        latestVersion: undefined, fromBackgroundCheck: false, releaseUrl: GITHUB_RELEASES_PAGE, releaseNotes: undefined,
       });
     }
 
@@ -381,6 +381,7 @@ export class UpdateService {
       const size = asset?.size && Number.isSafeInteger(asset.size) && asset.size > 0 ? asset.size : 0;
       this.target = asset ? { version, name, size, file: path.join(this.host.directory, name) } : undefined;
       const metadata: Partial<UpdateStatePayload> = {
+        fromBackgroundCheck: silent,
         latestVersion: version, releaseName: release.name || release.tag_name,
         releaseNotes: release.body?.trim() || '', publishedAt: release.published_at,
         releaseUrl, assetName: asset?.name, totalBytes: size,

@@ -33,6 +33,7 @@ import { PetStore } from './petStore';
 import { StoreError } from './storeFiles';
 import { handleRecovery } from './recovery';
 import { UpdateService } from './updateService';
+import { updatePromptDue } from '../src/shared/updatePrompt';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -114,33 +115,39 @@ function broadcastUpdateState(state: UpdateStatePayload): void {
 
 const updateService = new UpdateService(isDev, broadcastUpdateState);
 
-function maybeAutoDownloadUpdate(state: UpdateStatePayload): void {
-  if (petStore.recovering) return;
-  if (!petStore.loadState().settings.autoDownloadUpdate) return;
-  if (state.stage !== 'available' || !state.assetName) return;
-  void updateService
-    .downloadUpdate({ useMirror: false, fallbackMirror: true })
-    .then((result) => {
-      if (
-        result.stage === 'downloaded' &&
-        result.latestVersion &&
-        autoDownloadNotifiedVersion !== result.latestVersion &&
-        Notification.isSupported()
-      ) {
-        autoDownloadNotifiedVersion = result.latestVersion;
-        try {
-          const n = new Notification({
-            title: `万物桌宠 AnyPet v${result.latestVersion} 已就绪`,
-            body: '新版本安装包已在后台自动下载完成，点击立即查看并安装更新。',
-            icon: createTrayIcon(),
-          });
-          n.on('click', () => openStudioWindow(undefined, 'update'));
-          n.show();
-        } catch {
-          // ignore notification error
-        }
-      }
+function notifyUpdate(state: UpdateStatePayload): void {
+  const version = state.latestVersion;
+  if (!version || isQuitting || petStore.recovering || !Notification.isSupported()) return;
+  const ready = state.stage === 'downloaded';
+  if (state.fromBackgroundCheck) {
+    // The workshop handles its own dialog. Never reopen a closed editor or take focus.
+    if (studioWin || windowIpc.focus || !updatePromptDue(state, petStore.loadState().settings)) return;
+  } else if (!ready || autoDownloadNotifiedVersion === version) return;
+
+  try {
+    const n = new Notification({
+      title: ready ? `万物桌宠 AnyPet v${version} 已就绪` : `万物桌宠 AnyPet 发现新版本 v${version}`,
+      body: ready ? '安装包已通过校验，点击查看并安装更新。' : '点击查看更新内容和安装选项。',
+      icon: createTrayIcon(),
     });
+    n.on('click', () => openStudioWindow(undefined, 'update'));
+    n.show();
+    if (ready) autoDownloadNotifiedVersion = version;
+    if (state.fromBackgroundCheck) {
+      petStore.updateSettings({ lastUpdatePromptVersion: version, lastUpdatePromptAt: Date.now() });
+    }
+  } catch {
+    // Notifications and reminder persistence are best effort. The tray entry stays available.
+  }
+}
+
+function handleUpdateCheck(state: UpdateStatePayload): void {
+  if (isQuitting || petStore.recovering) return;
+  if (state.stage === 'available' && state.assetName && petStore.loadState().settings.autoDownloadUpdate) {
+    void updateService.downloadUpdate({ useMirror: false, fallbackMirror: true }).then(notifyUpdate);
+  } else if (state.fromBackgroundCheck) {
+    notifyUpdate(state);
+  }
 }
 
 function syncAutoLaunch(enabled: boolean): void {
@@ -423,8 +430,9 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
   const profileId = openModal?.startsWith('profile:') ? openModal.slice('profile:'.length) : '';
   studioWin.loadURL(getViewUrl(runtimeReady ? 'studio' : 'recovery') +
     (profileId ? '&profile=' + encodeURIComponent(profileId) : '') +
+    (openModal === 'update' ? '&update=1' : '') +
     (editPetId ? '&edit=' + encodeURIComponent(editPetId) : ''));
-  if (openModal && !profileId) {
+  if (openModal && !profileId && openModal !== 'update') {
     studioWin.webContents.once('did-finish-load', () => {
       if (openModal) {
         studioWin?.webContents.send('studio:open-modal', openModal);
@@ -689,7 +697,7 @@ function setupIpc(): void {
     }
     broadcastState();
     if (partial.autoDownloadUpdate === true) {
-      maybeAutoDownloadUpdate(updateService.getState());
+      handleUpdateCheck(updateService.getState());
     }
   });
 
@@ -715,7 +723,7 @@ function setupIpc(): void {
   ipcMain.handle('update:get-state', () => updateService.getState());
   ipcMain.handle('update:check', async (_e, options?: { silent?: boolean }) => {
     const result = await updateService.checkForUpdates(options);
-    maybeAutoDownloadUpdate(result);
+    handleUpdateCheck(result);
     return result;
   });
   ipcMain.handle('update:download', (_e, options?: { useMirror?: boolean }) =>
@@ -791,9 +799,9 @@ function startRuntime(initialState: AppStatePayload) {
 
   // Background silent update check 5s after startup
   setTimeout(() => {
-    void updateService.checkForUpdates({ silent: true }).then((res) => {
-      maybeAutoDownloadUpdate(res);
-    });
+    // A manual check during startup already owns the result and its UI.
+    if (isQuitting || petStore.recovering || updateService.getState().stage !== 'idle') return;
+    void updateService.checkForUpdates({ silent: true }).then(handleUpdateCheck);
   }, 5000);
 
   const refreshDisplay = () => applyStageBounds();

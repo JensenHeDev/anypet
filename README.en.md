@@ -207,7 +207,8 @@ Built with **Electron 33 + React 18 + TypeScript + Vite** using a dual-window tr
 - **2.5D Jelly Deformation (`JellyRenderer` + `PetEntity`)**: Three independent `Spring1D` damped springs (`scaleYSpring` with volume-preserving `scaleX = 1 / sqrt(scaleY)`, `bendXSpring`, `tiltSpring`) rendered across **24 horizontal slices** with alpha-channel inverse hit-testing.
 - **Transparent stage** — Pixel-level hit tests control click-through. The renderer tracks pets, toys and particles in `prevDirtyRects` and `nextDirtyRects` to clear only affected areas on most frames. It caps pixel density at 1.5 and targets up to 20 FPS at rest or 45 FPS during activity.
 - **Local AI and storage** — AnyPet loads the bundled ONNX Runtime WASM via `app://` and downloads model weights on first use. Pet metadata, multi-pose sprites and original photos are stored separately under `userData/anypet-data/`. The app batches bond and activity updates into `progress.json`.
-- **Updates.** `updateService.ts` checks GitHub Releases and falls back to the web page and mirrors. The updater checks the official SHA-256 list after download, on cache reuse and before installation. Installation requires confirmation. Studio uses `lastSeenVersion` and the bundled `changelog.ts` to show updates since the previous version.
+- **Updates.** AnyPet checks GitHub Releases five seconds after startup. When a new installer is available, Studio shows the release notes after you finish editing or close other dialogs. If Studio is closed, AnyPet uses a desktop notification. Automatic reminders are limited to one per version every 24 hours. You can always open the update center from the version button or tray.
+- **Installation.** The updater checks the official SHA-256 list after download, on cache reuse and before installation. Installation requires confirmation. Studio uses `lastSeenVersion` and the bundled `changelog.ts` to show updates since the previous version.
 
 ---
 

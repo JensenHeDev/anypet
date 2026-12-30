@@ -28,6 +28,7 @@ import type {
   UpdateStatePayload,
 } from '../shared/types';
 import { CHANGELOG_RELEASES, GITHUB_REPO_URL, compareSemver } from '../shared/changelog';
+import { updatePromptDue } from '../shared/updatePrompt';
 import CompanionDialog from './CompanionDialog';
 import PackDialog from './PackDialog';
 import RecoveryDialog from './RecoveryDialog';
@@ -56,6 +57,7 @@ export default function StudioApp() {
     },
   });
   const [editingPet, setEditingPet] = useState<PetProfile | null>(null);
+  const [editorInUse, setEditorInUse] = useState(false);
   // An external edit/import starts a fresh editor. Late image decodes from
   // the previous document must not land on the newly selected pet.
   const [editorSession, setEditorSession] = useState(0);
@@ -64,10 +66,13 @@ export default function StudioApp() {
   const [preview, setPreview] = useState<PackPreview>();
   const [readingPack, setReadingPack] = useState(false);
   const [recovery, setRecovery] = useState(false);
-  const [activeModal, setActiveModal] = useState<StudioModalTarget | null>(() => {
-    const id = new URLSearchParams(window.location.search).get('profile');
-    return id ? `profile:${id}` : null;
+  const [activeModal, setActiveModal] = useState<StudioModalTarget | 'update-prompt' | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('profile');
+    return id ? `profile:${id}` : params.has('update') ? 'update' : null;
   });
+  const [initialized, setInitialized] = useState(false);
+  const promptedVersion = useRef<string>();
   const [whatsNewMode, setWhatsNewMode] = useState<'post-update' | 'history'>('history');
   const [whatsNewPrevVersion, setWhatsNewPrevVersion] = useState<string | undefined>(undefined);
   const [wardrobeToast, setWardrobeToast] = useState<{ text: string; isError?: boolean } | null>(
@@ -102,11 +107,13 @@ export default function StudioApp() {
 
   useEffect(() => {
     let mounted = true;
+    let receivedUpdate = false;
     Promise.all([window.anypet.getStudioState(), window.anypet.getUpdateState()]).then(
       ([initial, initialUpdate]) => {
         if (!mounted) return;
         setState(initial);
-        setUpdateState(initialUpdate);
+        if (!receivedUpdate) setUpdateState(initialUpdate);
+        setInitialized(true);
         if (initial.progressUnavailable || initial.memoryUnavailable || initial.pets.some(p => p.missingImages)) {
           setTab('wardrobe');
           if (initial.progressUnavailable || initial.memoryUnavailable) setRecovery(true);
@@ -153,6 +160,7 @@ export default function StudioApp() {
     });
 
     const offUpdate = window.anypet.onUpdateState((next) => {
+      receivedUpdate = true;
       if (mounted) setUpdateState(next);
     });
 
@@ -178,6 +186,24 @@ export default function StudioApp() {
       offEdit();
     };
   }, []);
+
+  // Wait for editing, recovery and other dialogs to finish. A user who already
+  // opened the update center has seen this release and needs no second dialog.
+  const deferPrompt = editorInUse || !!autoImport || !!editingPet || !!sharingId ||
+    !!preview || readingPack || recovery || !!state.progressUnavailable || !!state.memoryUnavailable;
+  useEffect(() => {
+    const version = updateState.latestVersion;
+    if (!initialized || !version || promptedVersion.current === version ||
+        !updatePromptDue(updateState, state.settings)) return;
+    if (activeModal !== 'update') {
+      if (activeModal || deferPrompt) return;
+      setActiveModal('update-prompt');
+    }
+    promptedVersion.current = version;
+    void window.anypet.updateSettings({
+      lastUpdatePromptVersion: version, lastUpdatePromptAt: Date.now(),
+    }).catch(() => { /* Keep the in-memory guard if settings are read-only. */ });
+  }, [initialized, updateState, state.settings, activeModal, deferPrompt]);
 
   const mainPets = state.pets.filter((p) => !p.clonedFrom);
   const clonesByMainId = new Map<string, WardrobePet[]>();
@@ -511,6 +537,7 @@ export default function StudioApp() {
           <CutoutEditor
             key={editorSession}
             visible={tab === 'workshop'}
+            onEditingChange={setEditorInUse}
             editingPet={editingPet}
             autoImport={autoImport}
             aiCartoonSettings={state.ai}
@@ -820,8 +847,9 @@ export default function StudioApp() {
         />
       )}
 
-      {activeModal === 'update' && (
+      {initialized && (activeModal === 'update' || activeModal === 'update-prompt') && (
         <UpdateModal
+          prompt={activeModal === 'update-prompt'}
           updateState={updateState}
           autoDownloadUpdate={Boolean(state.settings.autoDownloadUpdate)}
           showStarBanner={showStarBanner}

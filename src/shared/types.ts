@@ -131,6 +131,8 @@ export interface UpdateStatePayload {
   stage: UpdateStage;
   currentVersion: string;
   latestVersion?: string;
+  /** This release was discovered by the background check, outside the update center. */
+  fromBackgroundCheck?: boolean;
   releaseName?: string;
   releaseNotes?: string;
   publishedAt?: string;
@@ -188,6 +190,9 @@ export interface GlobalSettings {
   reminders?: PetReminderRule[];
   /** Last app version whose post-update "What's New" dialog has been acknowledged */
   lastSeenVersion?: string;
+  /** Automatic update reminder, independent of the installed version's changelog. */
+  lastUpdatePromptVersion?: string;
+  lastUpdatePromptAt?: number;
   /** Whether the user has dismissed or clicked the GitHub Star prompt banner */
   starPromptDismissed?: boolean;
   /** Automatically download new update installers in the background when available */

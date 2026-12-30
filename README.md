@@ -268,7 +268,8 @@ anypet/
 4. **本地 AI 抠图、原图持久化与零依赖更新**
    - `scripts/copy-ort.mjs` 将 ONNX Runtime 的脚本和 WASM 复制到 `public/ort/`，通过 `app://` 在本机加载。首次智能抠图按需下载 IMG.LY 的 IS-Net FP16 权重，检查通过后将模型存入工坊的 IndexedDB。草稿单独保存在 `anypet-data/drafts/`。
    - 桌宠元信息、多姿态精灵图与原始上传照片分离存储于系统 `userData/anypet-data/` 目录（`state.json`、`progress.json` 和 `pets/` 中的图片文件），避免超大 Base64 JSON 阻塞启动与写入。
-   - 更新服务从 GitHub Releases 检查新版本。下载、复用缓存与启动安装前，均从官方清单核对 SHA-256。启用后台下载后，直连失败时会尝试镜像。用户确认后，NSIS 执行覆盖安装。工坊根据 `lastSeenVersion` 和内置的 `changelog.ts` 显示跨版本更新内容。
+   - 启动 5 秒后自动检查 GitHub Releases。发现有可用安装包的新版本时，工坊会弹出更新说明，编辑中或已有弹窗时会等操作结束。工坊已关闭时改用系统通知。同一版本 24 小时内只自动提醒一次，随时可通过版本按钮或托盘手动更新。
+   - 下载、复用缓存与启动安装前，均从官方清单核对 SHA-256。启用后台下载后，直连失败时会尝试镜像。用户确认后，NSIS 执行覆盖安装。工坊根据 `lastSeenVersion` 和内置的 `changelog.ts` 显示跨版本更新内容。
 
 ---
 

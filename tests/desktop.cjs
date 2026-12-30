@@ -112,7 +112,8 @@ async function smoke() {
     version: currentVersion, directory: path.join(tmp, 'test-update'),
     request: async input => {
       if (input === GITHUB_RELEASES_API) return Response.json({
-        tag_name: 'v' + nextVersion, assets: [{ name, size: packageBytes.length, browser_download_url: url }],
+        tag_name: 'v' + nextVersion, body: '改进桌宠互动和衣柜体验。\n修复多屏显示问题。',
+        assets: [{ name, size: packageBytes.length, browser_download_url: url }],
       });
       if (input === url) { transfers++; return new Response(packageBytes); }
       if (input === assetUrl(nextVersion, MANIFEST)) {
@@ -236,10 +237,35 @@ async function smoke() {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, '专属测试台词');
     area.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  const promptOpen = () => evaluate(studio, () => !!document.querySelector('dialog[open][aria-label="新版本提醒"]'));
+  await updates.checkForUpdates({ silent: true });
+  await until(() => evaluate(studio, () => !!document.querySelector('button[title^="发现新版本"]')), 'new version badge');
+  assert.equal(await promptOpen(), false, 'do not displace the profile editor');
+  assert.equal(store.loadState().settings.lastUpdatePromptVersion, undefined);
   await click(studio, '保存档案');
   const saved = store.loadState().pets.find(p => p.id === cat.id);
   assert.equal(saved.personality, 'proud');
   assert.deepEqual(saved.customLines, ['专属测试台词']);
+  await until(promptOpen, 'deferred update prompt');
+  await verifyLayout(studio, '[aria-label="新版本提醒"]');
+  assert.ok(await evaluate(studio, () => {
+    const prompt = document.querySelector('dialog[open]');
+    return prompt.contains(document.activeElement) && prompt.innerText.includes('改进桌宠互动') &&
+      prompt.innerText.includes('立即下载更新') && !prompt.innerText.includes('立即安装并重启') &&
+      !prompt.innerText.includes('自动下载更新');
+  }));
+  await shot(studio, 'update-prompt');
+  await click(studio, '稍后再说');
+  assert.equal(store.loadState().settings.lastUpdatePromptVersion, nextVersion);
+  await updates.checkForUpdates({ silent: true });
+  await delay(100);
+  assert.equal(await promptOpen(), false);
+  await studio.loadFile(path.join(root, 'dist/index.html'), { query: { view: 'studio' } });
+  await until(() => evaluate(studio, () => !!document.querySelector('button[title^="发现新版本"]')), 'badge after reload');
+  assert.equal(await promptOpen(), false, 'persist dismissal across workshop reloads');
+  assert.equal(transfers, 0);
+  assert.equal(launches, 0);
+  console.log('PASS background update deferred until profile saved, dialog focus, notes and reminder dismissal');
   await click(studio, '衣柜 (');
   await click(studio, '导出');
   await verifyLayout(studio, 'dialog');
@@ -275,13 +301,21 @@ async function smoke() {
   assert.ok(cards.pets[0].hasOriginal && cards.pets[0].thumbnail);
   assert.ok(!JSON.stringify(cards).includes(originalImageDataUrl));
   console.log('PASS profile edit, real sharing IPC, cancel, opt-in original and studio projection');
-  await click(studio, 'v' + currentVersion);
+  await click(studio, 'v' + nextVersion);
+  await click(studio, '重新检查');
+  await verifyLayout(studio, '[aria-label="关于与更新"]');
+  await evaluate(studio, () => document.querySelector('[aria-label="关闭更新窗口"]').click());
+  await delay(100);
+  assert.equal(await promptOpen(), false, 'manual check must not trigger a second dialog');
+  broadcast(store.updateSettings({ lastUpdatePromptAt: Date.now() - 24 * 60 * 60 * 1000 }));
+  await updates.checkForUpdates({ silent: true });
+  await until(promptOpen, 'automatic reminder after 24 hours');
   await click(studio, '立即下载更新');
   const canInstall = () => evaluate(studio, () => [...document.querySelectorAll('button')]
     .some(b => b.innerText.includes('立即安装并重启') && !b.disabled));
   await until(() => evaluate(studio, () => document.body.innerText.includes('正在校验安装包')), 'verifying');
   assert.equal(await canInstall(), false);
-  await verifyLayout(studio, '[aria-label="关于与更新"]');
+  await verifyLayout(studio, '[aria-label="新版本提醒"]');
   resolveManifest(new Response('', { status: 503 }));
   await click(studio, 'GitHub 官方发布页');
   assert.equal(openedRelease, RELEASES_PAGE + '/tag/v' + nextVersion);

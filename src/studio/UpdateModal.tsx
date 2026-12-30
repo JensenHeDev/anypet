@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,8 +14,10 @@ import {
 import { GITHUB_RELEASES_URL, GITHUB_REPO_URL } from '../shared/changelog';
 import type { UpdateStatePayload } from '../shared/types';
 import StarBanner from './StarBanner';
+import './update.css';
 
 interface UpdateModalProps {
+  prompt: boolean;
   updateState: UpdateStatePayload;
   autoDownloadUpdate: boolean;
   showStarBanner: boolean;
@@ -43,6 +45,7 @@ function formatEta(total?: number, transferred?: number, speed?: number): string
 }
 
 export default function UpdateModal({
+  prompt,
   updateState,
   autoDownloadUpdate,
   showStarBanner,
@@ -55,6 +58,13 @@ export default function UpdateModal({
   const [useMirror, setUseMirror] = useState(Boolean(updateState.useMirror));
   const [silentInstall, setSilentInstall] = useState(true);
   const [devNotice, setDevNotice] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
 
   useEffect(() => {
     if (updateState.stage === 'idle') {
@@ -64,7 +74,9 @@ export default function UpdateModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && updateState.stage !== 'installing') onClose();
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (updateState.stage !== 'installing') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -82,6 +94,8 @@ export default function UpdateModal({
   const pending = updateState.stage === 'verification-pending';
   const busy = verifying || updateState.stage === 'checking' ||
     updateState.stage === 'downloading' || updateState.stage === 'installing';
+  const dismissDisabled = updateState.stage === 'installing';
+  const leftDisabled = prompt ? dismissDisabled : busy;
   const percent = Math.max(0, Math.min(100, updateState.percent ?? 0));
   const etaText = formatEta(
     updateState.totalBytes,
@@ -90,28 +104,21 @@ export default function UpdateModal({
   );
 
   return (
-    <div
-      onClick={() => {
-        if (updateState.stage !== 'installing') onClose();
+    <dialog
+      ref={dialog}
+      className="update-modal"
+      aria-label={prompt ? '新版本提醒' : '关于与更新'}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!dismissDisabled) onClose();
       }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1150,
-        background: 'rgba(6, 9, 16, 0.72)',
-        backdropFilter: 'blur(6px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
+      onClick={() => {
+        if (!dismissDisabled) onClose();
       }}
     >
       <div
-        role="dialog"
-        aria-label="关于与更新"
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 'min(540px, 100%)',
           maxHeight: '86vh',
           display: 'flex',
           flexDirection: 'column',
@@ -134,14 +141,15 @@ export default function UpdateModal({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Download size={17} color="#ff844b" />
+            <Download size={17} color="#ff844b" aria-hidden="true" />
             <span style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
-              关于与检查更新
+              {prompt ? '万物桌宠更新' : '关于与检查更新'}
             </span>
           </div>
           <button
             type="button"
-            disabled={updateState.stage === 'installing'}
+            aria-label="关闭更新窗口"
+            disabled={dismissDisabled}
             onClick={onClose}
             style={{
               border: '1px solid rgba(255,255,255,0.12)',
@@ -168,7 +176,7 @@ export default function UpdateModal({
           }}
         >
           {/* App Identity & Quick Links Card */}
-          <div
+          {!prompt && <div
             style={{
               padding: '13px 14px',
               borderRadius: 12,
@@ -373,7 +381,7 @@ export default function UpdateModal({
                 近期更新
               </button>
             </div>
-          </div>
+          </div>}
           {updateState.stage === 'checking' && (
             <div
               style={{
@@ -443,7 +451,7 @@ export default function UpdateModal({
               >
                 <div>
                   <div style={{ fontSize: 14.5, fontWeight: 800, color: '#ffd3bd' }}>
-                    🎉 发现新版本 v{updateState.latestVersion}
+                    {updateState.stage === 'downloaded' ? '新版本已就绪' : '发现新版本'} v{updateState.latestVersion}
                   </div>
                   <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 3 }}>
                     v{updateState.currentVersion} → v{updateState.latestVersion}
@@ -668,7 +676,7 @@ export default function UpdateModal({
         </div>
 
         {/* Dismissible Star banner */}
-        {showStarBanner && (
+        {!prompt && showStarBanner && (
           <StarBanner onStar={onStarClick} onDismiss={onDismissStar} />
         )}
 
@@ -686,8 +694,8 @@ export default function UpdateModal({
         >
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void window.anypet.checkForUpdates()}
+            disabled={leftDisabled}
+            onClick={prompt ? onClose : () => void window.anypet.checkForUpdates()}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -698,12 +706,12 @@ export default function UpdateModal({
               background: 'rgba(255,255,255,0.05)',
               color: '#cbd5e1',
               fontSize: 12,
-              cursor: busy ? 'not-allowed' : 'pointer',
-              opacity: busy ? 0.5 : 1,
+              cursor: leftDisabled ? 'not-allowed' : 'pointer',
+              opacity: leftDisabled ? 0.5 : 1,
             }}
           >
-            <RefreshCw size={13} />
-            重新检查
+            {prompt ? (updateState.stage === 'downloading' ? '后台下载' : '稍后再说') :
+              <><RefreshCw size={13} />重新检查</>}
           </button>
 
           <div style={{ display: 'flex', gap: 8 }}>
@@ -737,8 +745,8 @@ export default function UpdateModal({
                   padding: '8px 16px',
                   borderRadius: 9,
                   border: 'none',
-                  background: 'linear-gradient(135deg, #ff844b, #ff5e62)',
-                  color: '#fff',
+                  background: '#ff915c',
+                  color: '#171922',
                   fontSize: 12.5,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -760,8 +768,8 @@ export default function UpdateModal({
                   padding: '8px 14px',
                   borderRadius: 9,
                   border: 'none',
-                  background: 'linear-gradient(135deg, #ff844b, #ff5e62)',
-                  color: '#fff',
+                  background: '#ff915c',
+                  color: '#171922',
                   fontSize: 12.5,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -783,8 +791,8 @@ export default function UpdateModal({
                   padding: '8px 18px',
                   borderRadius: 9,
                   border: 'none',
-                  background: 'linear-gradient(135deg, #22c55e, #16a34a)',
-                  color: '#fff',
+                  background: '#4ade80',
+                  color: '#171922',
                   fontSize: 13,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -798,6 +806,6 @@ export default function UpdateModal({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

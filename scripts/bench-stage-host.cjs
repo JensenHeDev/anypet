@@ -21,7 +21,7 @@ const plan = power();
 assert.ok(plan);
 const settings = { groundOffset: 0, movementMode: 'ground', reminders: [], soundEnabled: false,
   lockedClickThrough: false, autonomousEnabled: false, petInteractionsEnabled: false,
-  bubblesEnabled: false, starPromptDismissed: true, lastSeenVersion: version };
+  bubblesEnabled: false, lastSeenVersion: version };
 const states = new Map();
 const quantile = (list, q) => list.length ? list.sort((a, b) => a - b)[Math.ceil(list.length * q) - 1] : null;
 const report = { version, electron: process.versions.electron, warm, duration, plan, studio: [], rows: [] };
@@ -117,6 +117,7 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] },
     (_, callback) => callback({ cancel: true }));
   ipcMain.handle('state:get', e => states.get(e.sender));
+  ipcMain.handle('stage:reaction', () => null);
   ipcMain.handle('studio:state', e => ({ ...states.get(e.sender), ai: { savedKey: 'none' } }));
   ipcMain.handle('studio:consume-pending-import', () => null);
   ipcMain.handle('update:get-state', () => ({ stage: 'idle', currentVersion: version }));

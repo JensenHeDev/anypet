@@ -42,7 +42,7 @@ interface CachedSprite {
   imgWidth: number;
   imgHeight: number;
   pad: number;
-  alphaData: Uint8ClampedArray;
+  alphaData: Uint8Array;
   canvasWidth: number;
   canvasHeight: number;
   ready: boolean;
@@ -77,6 +77,16 @@ export class JellyRenderer {
       return existing;
     }
 
+    // Only search on a cache miss. Sharing is by actual pixels and outline,
+    // so editing a main pet does not change the appearance of existing clones.
+    for (const poses of this.cache.values()) {
+      for (const sprite of poses.values()) {
+        if (sprite.source === dataUrl && sprite.outline === pet.outlineEnabled) {
+          petMap.set(poseKey, sprite);
+          return sprite;
+        }
+      }
+    }
     const canvas = document.createElement('canvas');
     const entry: CachedSprite = {
       source: dataUrl,
@@ -85,7 +95,7 @@ export class JellyRenderer {
       imgWidth: Math.max(1, pet.width),
       imgHeight: Math.max(1, pet.height),
       pad: OUTLINE_PAD,
-      alphaData: new Uint8ClampedArray(0),
+      alphaData: new Uint8Array(0),
       canvasWidth: 1,
       canvasHeight: 1,
       ready: false,
@@ -94,6 +104,7 @@ export class JellyRenderer {
 
     const img = new Image();
     img.onload = () => {
+      if (![...this.cache.values()].some(poses => [...poses.values()].includes(entry))) return;
       const w = img.naturalWidth || pet.width || 220;
       const h = img.naturalHeight || pet.height || 220;
       const pad = OUTLINE_PAD;
@@ -138,9 +149,10 @@ export class JellyRenderer {
 
       ctx.drawImage(img, pad, pad, w, h);
       const imageData = ctx.getImageData(0, 0, cw, ch).data;
-      const alpha = new Uint8ClampedArray(cw * ch);
-      for (let i = 0; i < alpha.length; i++) {
-        alpha[i] = imageData[i * 4 + 3];
+      // Hit testing only needs one bit per pixel at the existing threshold.
+      const alpha = new Uint8Array(Math.ceil(cw * ch / 8));
+      for (let i = 0; i < cw * ch; i++) {
+        if (imageData[i * 4 + 3] > 20) alpha[i >> 3] |= 1 << (i & 7);
       }
 
       entry.imgWidth = w;
@@ -149,8 +161,8 @@ export class JellyRenderer {
       entry.canvasHeight = ch;
       entry.alphaData = alpha;
       entry.ready = true;
-      if (poseKey === 'default' && w * pet.height !== h * pet.width &&
-          this.cache.get(pet.id)?.get('default') === entry) this.onSizeChanged?.();
+      if (w * pet.height !== h * pet.width &&
+          [...this.cache.values()].some(poses => poses.get('default') === entry)) this.onSizeChanged?.();
     };
     img.src = dataUrl;
     return entry;
@@ -185,14 +197,7 @@ export class JellyRenderer {
       return primary;
     }
 
-    // Eagerly pre-warm all available poses so state changes never blink
-    for (const k of ['idle', 'walk', 'sleep', 'happy'] as PetPoseKey[]) {
-      const url = pet.poses[k];
-      if (url) {
-        this.loadSprite(pet, k, url);
-      }
-    }
-
+    // Decode alternate poses on first use, drawing the primary while pending.
     if (!pose) return primary;
     const targetKey = this.resolvePoseKey(pose);
     const targetUrl = pet.poses[targetKey];
@@ -201,6 +206,7 @@ export class JellyRenderer {
         ? this.loadSprite(pet, 'main', pet.imageDataUrl) : primary;
     }
 
+    if (targetUrl === primaryUrl) return primary;
     const targetSprite = this.loadSprite(pet, targetKey, targetUrl);
     return targetSprite.ready ? targetSprite : primary;
   }
@@ -262,7 +268,8 @@ export class JellyRenderer {
     if (imgX < 0 || imgX >= sprite.canvasWidth || imgY < 0 || imgY >= sprite.canvasHeight) {
       return false;
     }
-    return sprite.alphaData[imgY * sprite.canvasWidth + imgX] > 20;
+    const pixel = imgY * sprite.canvasWidth + imgX;
+    return !!(sprite.alphaData[pixel >> 3] & (1 << (pixel & 7)));
   }
 
   public renderPet(ctx: CanvasRenderingContext2D, pet: PetProfile, pose: PetRenderPose): void {

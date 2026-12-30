@@ -27,7 +27,7 @@ import type {
   StudioModalTarget,
   UpdateStatePayload,
 } from '../shared/types';
-import { CHANGELOG_RELEASES, GITHUB_REPO_URL, compareSemver } from '../shared/changelog';
+import { CHANGELOG_RELEASES } from '../shared/changelog';
 import { updatePromptDue } from '../shared/updatePrompt';
 import CompanionDialog from './CompanionDialog';
 import PackDialog from './PackDialog';
@@ -38,7 +38,6 @@ import CutoutEditor from './CutoutEditor';
 import GuideModal from './GuideModal';
 import RemindersModal from './RemindersModal';
 import UpdateModal from './UpdateModal';
-import WhatsNewModal from './WhatsNewModal';
 
 type TabKey = 'workshop' | 'wardrobe';
 
@@ -65,6 +64,8 @@ export default function StudioApp() {
   const [sharingId, setSharingId] = useState<string>();
   const [preview, setPreview] = useState<PackPreview>();
   const [readingPack, setReadingPack] = useState(false);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const [managing, setManaging] = useState(false);
   const [recovery, setRecovery] = useState(false);
   const [activeModal, setActiveModal] = useState<StudioModalTarget | 'update-prompt' | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -73,8 +74,6 @@ export default function StudioApp() {
   });
   const [initialized, setInitialized] = useState(false);
   const promptedVersion = useRef<string>();
-  const [whatsNewMode, setWhatsNewMode] = useState<'post-update' | 'history'>('history');
-  const [whatsNewPrevVersion, setWhatsNewPrevVersion] = useState<string | undefined>(undefined);
   const [wardrobeToast, setWardrobeToast] = useState<{ text: string; isError?: boolean } | null>(
     null
   );
@@ -122,13 +121,6 @@ export default function StudioApp() {
 
         const edit = new URLSearchParams(window.location.search).get('edit');
         if (edit) void openEditor(edit);
-        const lastSeen = initial.settings.lastSeenVersion;
-        const currVer = initialUpdate.currentVersion;
-        if (currVer && (!lastSeen || compareSemver(currVer, lastSeen) > 0)) {
-          setWhatsNewPrevVersion(lastSeen);
-          setWhatsNewMode('post-update');
-          setActiveModal((curr) => curr ?? 'whatsnew');
-        }
       }
     );
 
@@ -166,9 +158,6 @@ export default function StudioApp() {
 
     const offOpenModal = window.anypet.onStudioOpenModal((modal) => {
       if (!mounted) return;
-      if (modal === 'whatsnew') {
-        setWhatsNewMode('history');
-      }
       setSharingId(undefined);
       setActiveModal(modal);
     });
@@ -215,6 +204,18 @@ export default function StudioApp() {
     }
   }
   const activeCount = state.pets.filter((p) => p.active && p.thumbnail).length;
+  const selected = mainPets.filter(p => selection?.includes(p.id));
+  const manage = async (action: 'deploy' | 'stow' | 'recall', ids = selected.map(p => p.id)) => {
+    if (managing || !ids.length) return;
+    setManaging(true);
+    try {
+      const count = await window.anypet.managePets(ids, action);
+      if (!count) return showWardrobeToast('桌宠状态已变，请重新选择。', true);
+      setSelection(null);
+      showWardrobeToast(`已${action === 'deploy' ? '投放' : '收回'} ${count} 只`);
+    } catch { showWardrobeToast('本次操作未完成，请检查本机存档。', true); }
+    finally { setManaging(false); }
+  };
   const enabledReminderCount = (state.settings.reminders ?? []).filter((r) => r.enabled).length;
   const stowedValidCount = (state.settings.lastStowedPetIds ?? []).filter((id) =>
     mainPets.some((p) => p.id === id)
@@ -236,8 +237,6 @@ export default function StudioApp() {
     } finally { setReadingPack(false); }
   };
 
-  const showStarBanner = !state.settings.starPromptDismissed;
-
   const repairImage = async (pet: WardrobePet, file: File) => {
     try {
       const imageDataUrl = await fileOrBlobToDataUrl(file);
@@ -249,39 +248,6 @@ export default function StudioApp() {
     } catch {
       showWardrobeToast('补图失败，请检查 PNG 或 JPEG 图片和磁盘空间', true);
     }
-  };
-
-  const handleDismissStar = () => {
-    void window.anypet.updateSettings({ starPromptDismissed: true });
-  };
-
-  const handleStarClick = () => {
-    void window.anypet.openExternalUrl(GITHUB_REPO_URL);
-    void window.anypet.updateSettings({ starPromptDismissed: true });
-    if (activeCount > 0) {
-      void window.anypet.testPetBubble({
-        text: '⭐ 谢谢主人的 Star，爱你哟~',
-        tone: 'reminder',
-        durationMs: 6500,
-      });
-    }
-  };
-
-  const openWhatsNewHistory = () => {
-    setWhatsNewMode('history');
-    setActiveModal('whatsnew');
-  };
-
-  const handleCloseWhatsNew = () => {
-    const currVer = updateState.currentVersion;
-    const lastSeen = state.settings.lastSeenVersion;
-    if (
-      whatsNewMode === 'post-update' ||
-      (currVer && (!lastSeen || compareSemver(currVer, lastSeen) > 0))
-    ) {
-      void window.anypet.updateSettings({ lastSeenVersion: currVer });
-    }
-    setActiveModal(null);
   };
 
   const profileId = activeModal?.startsWith('profile:') ? activeModal.slice('profile:'.length) : undefined;
@@ -456,7 +422,7 @@ export default function StudioApp() {
           </button>
 
           <button
-            title="桌宠气泡与自定义定时提醒（吃饭/下班/休息/喝水）"
+            title="番茄钟、桌宠气泡与自定义提醒"
             onClick={() => setActiveModal('reminders')}
             style={{
               ...iconBtnStyle,
@@ -593,6 +559,9 @@ export default function StudioApp() {
                 )}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {!selection && mainPets.length > 0 &&
+                  <button type="button" onClick={() => setSelection([])}
+                    style={{ ...cardSubBtnStyle, flex: 'none', padding: '7px 11px' }}>批量管理</button>}
                 <button type="button" onClick={() => setRecovery(true)}
                   style={{ ...cardSubBtnStyle, flex: 'none', padding: '7px 11px' }}>
                   <RotateCcw size={14} />{state.progressUnavailable ? '成长记录异常 · ' : ''}
@@ -622,6 +591,19 @@ export default function StudioApp() {
               </div>
             </div>
 
+            {selection && <div className="selection-bar" role="group" aria-label="批量管理">
+              <label><input type="checkbox" disabled={managing}
+                checked={!!selected.length && selected.length === mainPets.length}
+                onChange={e => setSelection(e.target.checked ? mainPets.map(p => p.id) : [])} />
+                全选 · 已选 {selected.length} 只主宠</label>
+              <button type="button" className="primary" disabled={managing || !selected.some(p => !p.active) ||
+                selected.some(p => !p.thumbnail)} onClick={() => void manage('deploy')}>批量投放</button>
+              <button type="button" disabled={managing || !selected.some(p => p.active || clonesByMainId.has(p.id))}
+                onClick={() => void manage('stow')}>收回主宠和分身</button>
+              <button type="button" disabled={managing || !selected.some(p => clonesByMainId.has(p.id))}
+                onClick={() => void manage('recall')}>只收回分身</button>
+              <button type="button" disabled={managing} onClick={() => setSelection(null)}>取消</button>
+            </div>}
             <div
               style={{
                 flex: 1,
@@ -641,7 +623,7 @@ export default function StudioApp() {
                 key={pet.id}
                 style={{
                   background: 'rgba(255,255,255,0.04)',
-                  border: pet.active
+                  border: selection?.includes(pet.id) ? '1px solid #ff915c' : pet.active
                     ? '1px solid rgba(255, 132, 75, 0.55)'
                     : '1px solid rgba(255,255,255,0.09)',
                   borderRadius: 14,
@@ -651,6 +633,11 @@ export default function StudioApp() {
                   gap: 10,
                 }}
               >
+                {selection && <label className="pet-choice">
+                  <input type="checkbox" disabled={managing} checked={selection.includes(pet.id)}
+                    onChange={e => setSelection(e.target.checked ? [...selection, pet.id] : selection.filter(id => id !== pet.id))} />
+                  选择{pet.name}
+                </label>}
                 <div
                   style={{
                     height: 132,
@@ -716,11 +703,8 @@ export default function StudioApp() {
                     <button
                       type="button"
                       title="收回该宠物的所有桌面分身"
-                      onClick={() =>
-                        void Promise.all(
-                          clones.map((c) => window.anypet.patchPet(c.id, { active: false }))
-                        )
-                      }
+                      disabled={managing}
+                      onClick={() => void manage('recall', [pet.id])}
                       style={{
                         position: 'absolute',
                         top: 8,
@@ -833,6 +817,7 @@ export default function StudioApp() {
         <RemindersModal
           bubblesEnabled={state.settings.bubblesEnabled ?? true}
           reminders={state.settings.reminders ?? []}
+          pets={mainPets}
           hasActivePets={activeCount > 0}
           onToggleBubbles={(enabled) =>
             void window.anypet.updateSettings({ bubblesEnabled: enabled })
@@ -840,8 +825,8 @@ export default function StudioApp() {
           onSaveReminders={async (reminders) => {
             await window.anypet.updateSettings({ reminders });
           }}
-          onTestBubble={(text) =>
-            void window.anypet.testPetBubble({ text, tone: 'reminder', durationMs: 6500 })
+          onTestBubble={(text, petId) =>
+            void window.anypet.testPetBubble({ text, petId, tone: 'reminder', durationMs: 6500 })
           }
           onClose={() => setActiveModal(null)}
         />
@@ -852,26 +837,11 @@ export default function StudioApp() {
           prompt={activeModal === 'update-prompt'}
           updateState={updateState}
           autoDownloadUpdate={Boolean(state.settings.autoDownloadUpdate)}
-          showStarBanner={showStarBanner}
+          lastSeenVersion={state.settings.lastSeenVersion}
           onToggleAutoDownload={(enabled) =>
             void window.anypet.updateSettings({ autoDownloadUpdate: enabled })
           }
-          onStarClick={handleStarClick}
-          onDismissStar={handleDismissStar}
-          onOpenWhatsNew={openWhatsNewHistory}
           onClose={() => setActiveModal(null)}
-        />
-      )}
-
-      {activeModal === 'whatsnew' && (
-        <WhatsNewModal
-          currentVersion={updateState.currentVersion}
-          previousVersion={whatsNewPrevVersion}
-          mode={whatsNewMode}
-          showStarBanner={showStarBanner}
-          onStarClick={handleStarClick}
-          onDismissStar={handleDismissStar}
-          onClose={handleCloseWhatsNew}
         />
       )}
 
@@ -881,7 +851,6 @@ export default function StudioApp() {
           hasUpdate={hasNewUpdate}
           onOpenReminders={() => setActiveModal('reminders')}
           onOpenUpdate={() => setActiveModal('update')}
-          onOpenWhatsNew={openWhatsNewHistory}
           onClose={() => setActiveModal(null)}
         />
       )}

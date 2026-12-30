@@ -71,8 +71,8 @@ async function paint({ version, images, en, poster }, drawToy) {
   text('WINDOWS 10 / 11   ·   x64', 139, 100, 15, 350, soft, 600, 'Consolas');
   text(t('万物桌宠', 'AnyPet'), 57, 242, en ? 98 : 80, 535, white, 800);
   text(t('把照片变成 2.5D 果冻桌宠', 'Turn a photo into a 2.5D pet'), 62, 304, en ? 35 : 39, 525, cyan, 700);
-  text(t('给它选个伙伴，一起玩接球。', 'Pick a partner for a game of catch.'), 64, 373, 26, 510, white);
-  text(t('收到朋友的桌宠？先看动作，再选要留什么。', 'Preview a shared pet. Choose what to keep.'), 64, 413, 25, 520, soft, 400);
+  text(t('让桌宠陪你专注，休息时提醒你。', 'Let your pet remind you to take a break.'), 64, 373, 26, 510, white);
+  text(t('衣柜批量管理，提醒按需添加。', 'Manage pets together. Pick a reminder.'), 64, 413, 25, 520, soft, 400);
   ['ball', 'food', 'box'].forEach((kind, i) => toy(kind, 95 + 91 * i, 488, 60));
   text('github.com/JensenHeDev/anypet', 64, 588, 18, 450, soft, 500, 'Consolas');
   if (!poster) return canvas.toDataURL('image/png');
@@ -179,12 +179,12 @@ async function paint({ version, images, en, poster }, drawToy) {
     'Use 保存修改并同步到桌面 to update your pet.'
   ]), 550);
   section(2600, '04  /  DESKTOP', t('按 Ctrl + Alt + H 收纳或恢复全体', 'Stow or restore all pets with Ctrl + Alt + H'));
-  paragraph(64, 2776, t('右键选择「陪我专注」', 'Focus with your pet'), t([
-    '选 25 分钟、50 分钟或自定义。定时提醒照常，',
-    '也能勾选「本次静音」。托盘里可以提前结束。'
+  paragraph(64, 2776, t('在「提醒」里开始番茄钟', 'Start a Pomodoro in 提醒'), t([
+    '每轮专注 25 分钟，轮间休息 5 分钟。',
+    '时间和轮数都能改，托盘里可以提前结束。'
   ], [
-    'Right-click and pick 陪我专注. Mute reminders for',
-    'one session or end it early from the tray.'
+    'Set focus minutes, breaks and rounds.',
+    'End the timer early from the tray.'
   ]));
   paragraph(664, 2776, t('从托盘选屏和召回', 'Pin pets to a screen'), t([
     '拔掉固定屏，桌宠会暂回主屏。想重新排队，',

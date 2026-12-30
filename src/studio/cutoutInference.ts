@@ -1,59 +1,55 @@
-import { env, InferenceSession, Tensor } from 'onnxruntime-web/wasm';
+import type { Request, Reply } from './cutout.worker';
 
-// IMG.LY's high-level loader re-fetches both the manifest and WASM and
-// memoizes rejected sessions. Use the bundled CPU runtime with explicit bytes
-// so a cold offline start and a manual retry both work.
 export async function loadRuntime() {
-  const mjs = new URL('./ort/ort-wasm-simd-threaded.mjs', window.location.href).href;
-  // Verify the packaged loader before fetching weights. A missing local
-  // asset must not invalidate a user's otherwise usable cached model.
-  const loader = await import(/* @vite-ignore */ mjs);
-  if (typeof loader.default !== 'function') throw new Error('Missing local loader');
-  const response = await fetch(new URL('./ort/ort-wasm-simd-threaded.wasm', window.location.href));
-  if (!response.ok) throw new Error('Missing local runtime');
-  const bytes = await response.arrayBuffer();
-  if (!WebAssembly.validate(bytes)) throw new Error('Invalid local runtime');
-  env.wasm.numThreads = 1;
-  env.wasm.wasmPaths = { mjs };
-  env.wasm.wasmBinary = new Uint8Array(bytes);
+  const loader = new URL('./ort/ort-wasm-simd-threaded.mjs', window.location.href).href;
+  const binary = new URL('./ort/ort-wasm-simd-threaded.wasm', window.location.href);
+  const [module, response] = await Promise.all([import(/* @vite-ignore */ loader), fetch(binary)]);
+  if (typeof module.default !== 'function' || !response.ok) throw new Error('Missing local runtime');
+  const wasm = await response.arrayBuffer();
+  if (!WebAssembly.validate(wasm)) throw new Error('Invalid local runtime');
+  return { loader, wasm };
 }
 
-export async function loadSession(model: Blob) {
-  const session = await InferenceSession.create(await model.arrayBuffer(), { executionProviders: ['wasm'] });
-  if (!session.inputNames.includes('input') || !session.outputNames.includes('output')) {
-    await session.release();
-    throw new Error('Unexpected model');
+export class InvalidModel extends Error {}
+
+// One request at a time. Termination also returns the WASM heap to Chromium,
+// which releasing only the ONNX session cannot guarantee.
+export class CutoutEngine {
+  private worker = new Worker(new URL('./cutout.worker.ts', import.meta.url), { type: 'module' });
+
+  dispose() { this.worker.terminate(); }
+
+  private send(request: Request, transfer: Transferable[]) {
+    return new Promise<Reply>((resolve, reject) => {
+      this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (data.type === 'error') reject(data.reason === 'model' ? new InvalidModel() : new Error(data.reason));
+        else resolve(data);
+      };
+      this.worker.onmessageerror = this.worker.onerror = () => reject(new Error('Worker unavailable'));
+      this.worker.postMessage(request, transfer);
+    });
   }
-  return session;
-}
 
-export async function cutout(session: InferenceSession, source: HTMLCanvasElement) {
-  // IS-Net FP16 uses normalized RGB planes [1,3,1024,1024] and one alpha plane.
-  const size = 1024;
-  const pixels = size * size;
-  const mask = document.createElement('canvas');
-  mask.width = mask.height = size;
-  const ctx = mask.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(source, 0, 0, size, size);
-  const image = ctx.getImageData(0, 0, size, size);
-  const rgb = new Float32Array(pixels * 3);
-  for (let i = 0; i < pixels; i++) {
-    for (let channel = 0; channel < 3; channel++) {
-      rgb[channel * pixels + i] = (image.data[i * 4 + channel] - 128) / 256;
+  async init(runtime: Awaited<ReturnType<typeof loadRuntime>>, model: Blob) {
+    await this.send({ type: 'init', ...runtime, model }, [runtime.wasm]);
+  }
+
+  async cutout(source: HTMLCanvasElement) {
+    const result = document.createElement('canvas');
+    result.width = source.width;
+    result.height = source.height;
+    const out = result.getContext('2d', { willReadFrequently: true })!;
+    out.drawImage(source, 0, 0);
+    const image = await createImageBitmap(result);
+    const reply = await this.send({ type: 'infer', image }, [image]);
+    if (reply.type !== 'mask') throw new Error('Missing mask');
+    try {
+      out.globalCompositeOperation = 'destination-in';
+      out.drawImage(reply.image, 0, 0, result.width, result.height);
+      out.globalCompositeOperation = 'source-over';
+      return result;
+    } finally {
+      reply.image.close();
     }
   }
-  const { output } = await session.run({ input: new Tensor('float32', rgb, [1, 3, size, size]) });
-  const alpha = output.data;
-  if (!(alpha instanceof Float32Array) || alpha.length !== pixels) throw new Error('Invalid mask');
-  for (let i = 0; i < pixels; i++) image.data[i * 4 + 3] = alpha[i] * 255;
-  ctx.putImageData(image, 0, 0);
-  const result = document.createElement('canvas');
-  result.width = source.width;
-  result.height = source.height;
-  const out = result.getContext('2d', { willReadFrequently: true })!;
-  out.drawImage(source, 0, 0);
-  out.globalCompositeOperation = 'destination-in';
-  out.drawImage(mask, 0, 0, result.width, result.height);
-  out.globalCompositeOperation = 'source-over';
-  return result;
 }

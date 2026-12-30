@@ -77,7 +77,7 @@ async function smoke() {
   store.patchPet(other.id, { active: false });
   store.patchPet(cat.id, { originalImageDataUrl, liveliness: 'calm' });
   store.updateSettings({ lastSeenVersion: currentVersion, reminders: [], soundEnabled: false, movementMode: 'ground',
-    starPromptDismissed: true, autonomousEnabled: false });
+    autonomousEnabled: false });
   const windows = [];
   const errors = [];
   let studioWin, stageWin, layout, cancelExport = false;
@@ -304,6 +304,14 @@ async function smoke() {
   await click(studio, 'v' + nextVersion);
   await click(studio, '重新检查');
   await verifyLayout(studio, '[aria-label="关于与更新"]');
+  await click(studio, '更新日志');
+  assert.ok(await evaluate(studio, () => document.querySelectorAll('dialog[open]').length === 1 &&
+    document.querySelectorAll('dialog[open] .release-history article').length >= 2 &&
+    !document.body.innerText.includes('请在 GitHub 点个 Star')));
+  await click(studio, '项目主页');
+  assert.equal(openedRelease, RELEASES_PAGE.replace(/\/releases$/, ''));
+  await click(studio, '更新日志');
+  assert.equal(await evaluate(studio, () => document.querySelectorAll('.release-history article').length), 0);
   await evaluate(studio, () => document.querySelector('[aria-label="关闭更新窗口"]').click());
   await delay(100);
   assert.equal(await promptOpen(), false, 'manual check must not trigger a second dialog');
@@ -396,6 +404,18 @@ async function smoke() {
   await delay(250);
   await verifyLayout(stage, '[data-pet-menu]');
   await shot(stage, 'menu');
+  assert.ok(await evaluate(stage, () => !document.querySelector('[role=group][aria-label="互动"]')));
+  await click(stage, '互动');
+  assert.ok(await evaluate(stage, () => {
+    const group = document.querySelector('[role=group][aria-label="互动"]');
+    return group?.querySelectorAll('[aria-pressed]').length === 3 && !group.innerText.includes('立刻偷袭');
+  }), 'a single pet gets the interaction switches without an ambush action');
+  await click(stage, '抛掷时撞飞其他桌宠');
+  assert.equal(store.loadState().settings.collisionsEnabled, false);
+  await click(stage, '抛掷时撞飞其他桌宠');
+  assert.equal(store.loadState().settings.collisionsEnabled, true);
+  await click(stage, '互动');
+  assert.ok(await evaluate(stage, () => !document.querySelector('[role=group][aria-label="互动"]')));
   const now = new Date(scheduleWall);
   const time = [now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
   broadcast(store.updateSettings({ reminders: [{ id: 'scheduled', kind: 'daily', enabled: true, time, message: '测试提醒' }] }));
@@ -419,7 +439,10 @@ async function smoke() {
   }), false);
   assert.equal(await evaluate(stage, () => document.querySelectorAll('[data-pet-menu], [data-pet-bubble]').length), 0);
   const stopped = await frames(stage);
-  assert.ok(stopped.clear > active.clear);
+  assert.deepEqual(await evaluate(stage, () => {
+    const canvas = document.querySelector('canvas');
+    return [canvas.width, canvas.height];
+  }), [1, 1], 'stowed canvas releases its full-screen backing store');
   broadcast(store.updateSettings({ bubblesEnabled: true }));
   await evaluate(stage, () => { window.dispatchEvent(new Event('resize')); });
   await delay(1150);
@@ -654,7 +677,7 @@ async function smoke() {
   // Imported pets can have a different main sprite and idle pose. Exercise
   // the actual brush, editor save payload and preload in the raster wardrobe.
   store = raster;
-  store.updateSettings({ lastSeenVersion: currentVersion, starPromptDismissed: true, soundEnabled: false });
+  store.updateSettings({ lastSeenVersion: currentVersion, soundEnabled: false });
   const poses = Object.fromEntries(['idle', 'walk', 'sleep', 'happy'].map((key, i) => {
     const pixels = Buffer.alloc(64 * 64 * 4, Buffer.from([20, 60 + i * 40, 120, 255]));
     const sprite = nativeImage.createFromBitmap(pixels, { width: 64, height: 64 });
@@ -692,6 +715,27 @@ async function smoke() {
   await verifyLayout(editor, '[role=dialog]');
   assert.ok(await emptyInput());
   assert.ok(await evaluate(editor, () => document.body.innerText.includes('已配置 · 系统保护')));
+  const providerSummary = () => evaluate(editor, () => {
+    const panel = document.querySelector('.provider-settings');
+    return !panel.open && panel.querySelector('summary').innerText.includes('https://example.invalid') &&
+      panel.querySelector('summary').innerText.includes('virtual-model') &&
+      !panel.querySelector('input').checkVisibility() && document.querySelector('.provider-key input').checkVisibility();
+  });
+  assert.ok(await providerSummary(), 'key entry and destination visible with advanced fields collapsed');
+  await evaluate(editor, () => document.querySelector('.provider-settings summary').click());
+  await verifyLayout(editor, '[role=dialog]');
+  assert.ok(await evaluate(editor, () => document.querySelector('.provider-settings[open] input').checkVisibility()));
+  await click(editor, 'Gemini');
+  await click(editor, 'gemini-3.1-flash-image');
+  await evaluate(editor, () => document.querySelector('.provider-settings summary').click());
+  assert.ok(await evaluate(editor, () => {
+    const summary = document.querySelector('.provider-settings summary');
+    return summary.innerText.includes('gemini-3.1-flash-image') && summary.innerText.includes('googleapis.com');
+  }));
+  await click(editor, '关闭');
+  await click(editor, 'API 设置');
+  assert.ok(await providerSummary(), 'dismissal discarded the unsaved provider change');
+  await evaluate(editor, () => document.querySelector('.provider-settings summary').click());
   await enterKey(1);
   await click(editor, '替换密钥');
   assert.ok(await emptyInput());
@@ -704,6 +748,7 @@ async function smoke() {
   broadcast();
   const beforeSession = fs.readFileSync(aiFile);
   await click(editor, 'API 设置');
+  assert.ok(await providerSummary(), 'advanced settings collapse on every open');
   assert.ok(await evaluate(editor, () => document.body.innerText.includes('系统保护不可用')));
   await enterKey(2);
   await click(editor, '仅本次使用');
@@ -1327,7 +1372,7 @@ async function smoke() {
     const eyes = { ...pet.eyes, enabled: true, centerX: 0.375, centerY: 0.4375 };
     old.patchPet(pet.id, { active: true, width, height, eyes, poses, imageDataUrl: main,
       originalImageDataUrl: photo, customLines: ['test line'], personality: 'proud' });
-    old.updateSettings({ lastSeenVersion: currentVersion, starPromptDismissed: true, reminders: [] });
+    old.updateSettings({ lastSeenVersion: currentVersion, reminders: [] });
     const index = path.join(paths.userData, 'anypet-data', 'state.json');
     const read = () => JSON.parse(fs.readFileSync(index, 'utf8'));
     assert.equal(read().savedByVersion, '1.6.0');
@@ -1411,7 +1456,7 @@ async function smoke() {
     const { main, width, height } = samples.find(s => s.kind === 'soft');
     old.patchPet(pet.id, { active: true, width, height, imageDataUrl: main, poses: undefined,
       originalImageDataUrl: hasPhoto ? main : undefined });
-    old.updateSettings({ lastSeenVersion: currentVersion, starPromptDismissed: true, reminders: [] });
+    old.updateSettings({ lastSeenVersion: currentVersion, reminders: [] });
     await reopenWorkshop({ paths, offline: true });
     const before = store.petDetails(pet.id, true);
     await click(editor, '衣柜 (');
@@ -1729,7 +1774,7 @@ async function smoke() {
     const reopen = () => new PetStore(archivePaths, undefined, () => uptime);
     store = reopen();
     store.loadState();
-    store.updateSettings({ lastSeenVersion: currentVersion, starPromptDismissed: true, reminders: [], movementMode: 'ground',
+    store.updateSettings({ lastSeenVersion: currentVersion, reminders: [], movementMode: 'ground',
       soundEnabled: false, petInteractionsEnabled: false, autonomousEnabled: false });
     store.patchPet(cat.id, { active: true, personality: 'proud', originalImageDataUrl });
     store.saveProgress(cat.id, { points: 100 });
@@ -2279,6 +2324,26 @@ async function smoke() {
     await verifyLayout(web, '[data-pet-menu]');
     await click(web, '全工作区');
     await until(() => !areaOnDisk() && ignore, 'reset area and release capture');
+    stageWin.destroy();
+    store.updateSettings({ movementMode: 'roam' });
+    store.patchPet(other.id, { active: true });
+    assert.ok(layout.remember(store.loadState().pets, coords));
+    web = await openStage();
+    await until(() => evaluate(web, () => atPet(270, 310) && atPet(810, 310)), 'pair for manual ambush');
+    await evaluate(web, () => { mouse('mousedown', 270, 310, 2); });
+    await until(() => evaluate(web, () => !!document.querySelector('[data-pet-menu]')), 'pair menu');
+    assert.ok(await evaluate(web, () => !document.body.innerText.includes('立刻偷袭')));
+    await click(web, '互动');
+    await verifyLayout(web, '[data-pet-menu]');
+    assert.ok(await evaluate(web, () => {
+      const menu = document.querySelector('[data-pet-menu]').getBoundingClientRect();
+      const group = document.querySelector('[role=group][aria-label="互动"]').getBoundingClientRect();
+      return group.bottom <= menu.bottom && group.top >= menu.top;
+    }), 'opening the submenu reveals all interaction actions');
+    await click(web, '立刻偷袭其他桌宠');
+    await until(async () => ignore && await evaluate(web, () => !document.querySelector('[data-pet-menu]') &&
+      !atPet(270, 310)), 'manual ambush starts and releases the menu');
+    console.log('PASS compact interaction submenu, global switches and manual ambush with two pets');
     assert.deepEqual(errors, []);
     console.log('PASS custom draw, small area, corner drop, menu, multiline bubbles, catch, resize, ground, bottom and cancel');
   } finally {

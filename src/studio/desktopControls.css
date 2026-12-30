@@ -1,0 +1,140 @@
+.pomodoro, .selection-bar {
+  flex: none;
+  padding: 12px;
+  background: #202634;
+  border: 1px solid #394153;
+  border-radius: 12px;
+  color: #dbe4f1;
+  font-size: 13px;
+}
+.timer-heading, .pomodoro form, .selection-bar, .selection-bar label, .pomodoro label, .reminder-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pomodoro form { margin: 10px 0 0; gap: 8px 16px; }
+.timer-heading svg, .timer-heading b { color: #ffb18c; }
+.timer-heading strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.timer-note { color: #bac6d7; font-size: 12px; line-height: 1.5; margin-top: 8px; }
+.pomodoro [role="alert"] { color: #ffb4b4; margin-top: 6px; }
+.pomodoro input, .reminder-target select, .reminder-actions select {
+  border-radius: 7px;
+  border: 1px solid #59667c;
+  padding: 6px 8px;
+  background: #131822;
+  color: #f8fafc;
+  font: inherit;
+  color-scheme: dark;
+}
+.pomodoro input { width: 48px; }
+.reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.reminder-actions strong { margin-right: auto; }
+.reminder-actions select, .reminder-actions button {
+  min-height: 34px;
+  cursor: pointer;
+  font: inherit;
+}
+.reminder-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border: 1px solid #685044;
+  border-radius: 8px;
+  background: #382b28;
+  color: #ffd3bd;
+}
+.reminder-actions :is(button, select):hover { border-color: #ffb18c; }
+.reminder-actions button:active { background: #51392d; }
+.reminder-actions :focus-visible { outline: 2px solid #ffb18c; outline-offset: 2px; }
+.reminder-target { font-size: 12px; color: #cbd5e1; }
+.reminder-target select { max-width: 210px; }
+.pomodoro button, .selection-bar button {
+  border: 1px solid #52627a;
+  background: #2b3546;
+  color: #f1f5f9;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.pomodoro button { margin-left: auto; }
+.pomodoro button[type=submit], .selection-bar button.primary {
+  background: #ff915c; color: #171924; border-color: transparent;
+}
+.pomodoro button:hover:enabled, .selection-bar button:hover:enabled { filter: brightness(1.12); }
+.pomodoro button:active:enabled, .selection-bar button:active:enabled { filter: brightness(.91); }
+.pomodoro button:disabled, .selection-bar button:disabled { opacity: .55; cursor: default; }
+.selection-bar { padding: 8px 12px; }
+.selection-bar label { margin-right: auto; cursor: pointer; }
+.pet-choice {
+  display: flex; align-items: center; gap: 6px; cursor: pointer;
+  min-height: 28px; color: #f8fafc; font-size: 13px;
+}
+.pet-choice input, .selection-bar input { width: 17px; height: 17px; accent-color: #ff915c; }
+
+.provider-settings {
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid #394153;
+  border-radius: 10px;
+  background: #202634;
+  overflow-wrap: anywhere;
+}
+.provider-settings[open] { padding-bottom: 12px; }
+.provider-settings summary {
+  padding: 10px 0;
+  font-weight: 600;
+  line-height: 1.6;
+  color: #f8fafc;
+  cursor: pointer;
+}
+.provider-settings summary::marker, .provider-settings summary:hover { color: #ffb18c; }
+.provider-settings summary span { margin-left: 10px; color: #ffcca9; font-weight: 500; }
+.provider-settings summary small, .provider-settings p {
+  display: block;
+  margin: 4px 0 0;
+  color: #bac6d7;
+  font-size: 12px;
+  font-weight: 400;
+}
+.provider-settings label, .provider-key { display: grid; gap: 5px; }
+.provider-settings label { margin-top: 12px; }
+.provider-settings input, .provider-key input {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #59667c;
+  background: #131822;
+  color: #f8fafc;
+  font: inherit;
+}
+.provider-key input::placeholder, .provider-settings input::placeholder { color: #aab5c7; }
+.provider-options, .model-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.model-options { margin-top: 6px; }
+.provider-settings button {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #52627a;
+  background: #2b3546;
+  color: #dbe4f1;
+  font-size: 12px;
+  cursor: pointer;
+}
+.provider-options button { flex: 1 1 106px; }
+.provider-options small { display: block; margin-top: 2px; font-size: 11px; }
+.provider-settings button[aria-pressed=true] { background: #533728; border-color: #ff915c; color: #ffd3bd; }
+.provider-settings button:hover:enabled { border-color: #ffb18c; }
+.provider-settings button:disabled { cursor: default; opacity: .6; }
+.provider-settings :focus-visible, .provider-key input:focus-visible {
+  outline: 2px solid #ffb18c;
+  outline-offset: 2px;
+}

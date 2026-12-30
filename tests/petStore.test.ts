@@ -35,6 +35,73 @@ function sandbox(t: TestContext) {
   return root;
 }
 
+test('new wardrobes and settings without reminders start empty', t => {
+  const root = sandbox(t);
+  assert.deepEqual(store(root).loadState().settings.reminders, []);
+  const file = statePath(directory(root));
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete raw.settings.reminders;
+  fs.writeFileSync(file, JSON.stringify(raw));
+  assert.deepEqual(store(root).loadState().settings.reminders, []);
+});
+
+test('only untouched disabled legacy reminders return to the template picker', t => {
+  const root = sandbox(t);
+  const db = store(root);
+  const petId = db.loadState().pets[0].id;
+  const defaults = [
+    { id: 'rem-lunch', enabled: false, kind: 'daily', time: '12:00', weekdaysOnly: false,
+      message: '🍚 干饭时间到啦！别忘了吃午饭~' },
+    { id: 'rem-offwork', enabled: false, kind: 'daily', time: '18:00', weekdaysOnly: true,
+      message: '🎉 到点下班啦！快收拾东西准备溜~' },
+    { id: 'rem-sleep', enabled: false, kind: 'daily', time: '23:00', weekdaysOnly: false,
+      message: '🌙 夜深啦，主人早点休息哦~' },
+    { id: 'rem-water', enabled: false, kind: 'interval', intervalMinutes: 45,
+      message: '💧 主人该喝口水、活动一下颈椎啦~' },
+  ] as const;
+  db.updateSettings({ reminders: [...defaults] });
+  const reopened = store(root);
+  assert.deepEqual(reopened.loadState().settings.reminders, []);
+  const custom = [
+    { ...defaults[0], enabled: true },
+    { ...defaults[1], weekdaysOnly: false },
+    { ...defaults[2], petId },
+    { ...defaults[3], id: 'rem-user' },
+  ];
+  reopened.updateSettings({ reminders: [...custom, defaults[3]] });
+  const mixed = store(root);
+  assert.deepEqual(mixed.loadState().settings.reminders, custom);
+  const edited = [{ ...defaults[0], time: '12:15' }, { ...defaults[3], message: '喝杯水' }];
+  mixed.updateSettings({ reminders: edited });
+  assert.deepEqual(store(root).loadState().settings.reminders, edited);
+});
+
+test('batch changes save once, preserve other families and reject stale selections', t => {
+  const root = sandbox(t);
+  const db = store(root);
+  const [a, b] = db.loadState().pets;
+  db.managePets([a.id, b.id], 'deploy');
+  const one = db.duplicatePet(a.id).clonedId!;
+  const two = db.duplicatePet(b.id).clonedId!;
+  const write = t.mock.method(db as any, 'persistState');
+  assert.equal(db.managePets([one], 'stow'), 0);
+  assert.equal(db.managePets([a.id, 'missing'], 'stow'), 0);
+  assert.equal(db.managePets([a.id], 'delete'), 0);
+  assert.equal(write.mock.calls.length, 0);
+  assert.equal(db.managePets([a.id], 'stow'), 2);
+  assert.equal(write.mock.calls.length, 1);
+  assert.equal(db.loadState().pets.some(p => p.id === one), false);
+  assert.ok(db.loadState().pets.some(p => p.id === two));
+  assert.equal(db.managePets([b.id], 'recall'), 1);
+  assert.ok(db.loadState().pets.find(p => p.id === b.id)?.active);
+  assert.equal(db.managePets([a.id, b.id], 'stow'), 1);
+  assert.equal(db.managePets([a.id, b.id], 'deploy'), 2);
+  assert.equal(write.mock.calls.length, 4);
+  const saved = store(root).loadState();
+  assert.ok([a.id, b.id].every(id => saved.pets.find(p => p.id === id)?.active));
+  assert.ok(!saved.pets.some(p => p.clonedFrom));
+});
+
 test('a transient replacement lock retries the same verified file without repeating validation', t => {
   const root = sandbox(t), file = statePath(root);
   fs.writeFileSync(file, 'old');
@@ -322,9 +389,9 @@ for (const version of ['1.3.1', '1.4.0'] as const) {
   });
 }
 
-const candidates = ['1.4.1', '1.4.2', '1.5.0', '1.6.0', '1.7.0', '1.8.0'];
+const candidates = ['1.4.1', '1.4.2', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.8.1'];
 for (const source of ['1.3.1', '1.4.0'] as const) {
-  test(source + ' reaches the same wardrobe through six version stamps or a direct jump, including undo', t => {
+  test(source + ' reaches the same wardrobe through seven version stamps or a direct jump, including undo', t => {
     t.mock.method(Date, 'now', () => new Date(2026, 2, 2, 15).getTime());
     const run = (versions: string[]) => {
       const root = sandbox(t), dir = directory(root);
@@ -336,7 +403,7 @@ for (const source of ['1.3.1', '1.4.0'] as const) {
         encryptString(input: string) { protectedValue = input; return Buffer.from('local-handle'); },
         decryptString(bytes: Buffer) { assert.equal(bytes.toString(), 'local-handle'); return protectedValue; },
       };
-      const open = (version = '1.8.0') => new PetStore({ ...paths(root), version }, backend);
+      const open = (version = '1.8.1') => new PetStore({ ...paths(root), version }, backend);
       const inspect = (s: PetStore) => {
         const state = s.loadState();
         assert.deepEqual(state.pets.map(p => p.id), ['old']);
@@ -377,8 +444,8 @@ for (const source of ['1.3.1', '1.4.0'] as const) {
       assert.deepEqual(inspect(open()), updated);
       return updated;
     };
-    assert.deepEqual(run(candidates), run(['1.8.0']));
-    assert.deepEqual(getReleasesSince(source, '1.8.0').map(r => r.version),
+    assert.deepEqual(run(candidates), run(['1.8.1']));
+    assert.deepEqual(getReleasesSince(source, '1.8.1').map(r => r.version),
       [...candidates].reverse().concat(source === '1.3.1' ? ['1.4.0'] : []));
   });
 }

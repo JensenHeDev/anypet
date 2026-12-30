@@ -8,6 +8,8 @@ export interface CutoutProgress {
 }
 
 interface Status {
+  busy?: boolean;
+  resident?: boolean;
   runtime: '运行时待加载' | '运行时已就绪' | '运行时不可用';
   model: '正在检查模型' | '模型未下载' | '模型下载中' | '模型校验中' | '模型已缓存' |
     '模型下载失败' | '模型下载已停止' | '模型缓存损坏' | '模型仅本次可用';
@@ -45,19 +47,37 @@ export function cancelModelDownload() {
 }
 
 type Engine = typeof import('./cutoutInference');
-let session: Promise<Awaited<ReturnType<Engine['loadSession']>>> | undefined;
+let session: InstanceType<Engine['CutoutEngine']> | undefined;
+let idle: number | undefined;
+
+function release() {
+  window.clearTimeout(idle);
+  session?.dispose();
+  session = undefined;
+  cached = undefined;
+  update({ resident: false, runtime: '运行时待加载',
+    ...(status.model === '模型仅本次可用' && { model: '模型未下载' }) });
+}
+
+export async function clearModelCache() {
+  if (status.busy) return;
+  update({ busy: true });
+  try {
+    await modelCache(null);
+    release();
+    cached = Promise.resolve(undefined);
+    update({ model: '模型未下载' });
+  } finally {
+    update({ busy: false });
+  }
+}
 
 async function start(engine: Engine, report?: (info: CutoutProgress) => void) {
-  const saved = await inspect();
-  if (status.runtime !== '运行时已就绪') {
-    try {
-      await engine.loadRuntime();
-      update({ runtime: '运行时已就绪' });
-    } catch {
-      update({ runtime: '运行时不可用' });
-      throw new Error('无法加载本机抠图运行时。');
-    }
-  }
+  const [saved, runtime] = await Promise.all([inspect(), engine.loadRuntime().catch(() => {
+    update({ runtime: '运行时不可用' });
+    throw new Error('无法加载本机抠图运行时。');
+  })]);
+  update({ runtime: '运行时已就绪' });
   let model = saved;
   if (!model) {
     if (!navigator.onLine) throw new Error('当前离线，联网后可下载抠图模型。');
@@ -92,10 +112,15 @@ async function start(engine: Engine, report?: (info: CutoutProgress) => void) {
     update({ model: '模型校验中' });
   }
   report?.({ label: '正在本机加载抠图模型…', ratio: 0.82 });
-  let loaded;
+  const loaded = new engine.CutoutEngine();
   try {
-    loaded = await engine.loadSession(model);
-  } catch {
+    await loaded.init(runtime, model);
+  } catch (error) {
+    loaded.dispose();
+    if (!(error instanceof engine.InvalidModel)) {
+      update({ runtime: '运行时不可用' });
+      throw new Error('推理线程启动失败，请稍后重试。');
+    }
     if (saved) {
       cached = Promise.resolve(undefined);
       await modelCache(null).catch(() => {});
@@ -118,17 +143,27 @@ export async function runAiBackgroundRemoval(
   source: HTMLCanvasElement,
   report?: (info: CutoutProgress) => void
 ): Promise<HTMLCanvasElement> {
-  const engine = await import('./cutoutInference').catch(() => {
-    update({ runtime: '运行时不可用' });
-    throw new Error('无法启动本机抠图运行时。');
-  });
-  // Share only the model. A failed download never poisons a later manual retry.
-  session ??= start(engine, report).catch(error => { session = undefined; throw error; });
-  const loaded = await session;
-  report?.({ label: '正在本机分离主体与背景…', ratio: 0.9 });
+  if (status.busy) throw new Error('抠图模型正在使用中，请稍后再试。');
+  window.clearTimeout(idle);
+  update({ busy: true });
   try {
-    return await engine.cutout(loaded, source);
-  } catch {
-    throw new Error('本机抠图失败，请检查图片或改用画笔。');
+    if (!session) {
+      const engine = await import('./cutoutInference').catch(() => {
+        update({ runtime: '运行时不可用' });
+        throw new Error('无法启动本机抠图运行时。');
+      });
+      session = await start(engine, report);
+      update({ resident: true });
+    }
+    report?.({ label: '正在本机分离主体与背景…', ratio: 0.9 });
+    try {
+      return await session.cutout(source);
+    } catch {
+      release();
+      throw new Error('本机抠图失败，请检查图片或改用画笔。');
+    }
+  } finally {
+    update({ busy: false });
+    if (session) idle = window.setTimeout(release, 120_000);
   }
 }

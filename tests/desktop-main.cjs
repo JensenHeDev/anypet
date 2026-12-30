@@ -619,6 +619,33 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     assert.deepEqual(bodies().slice(first), ['午夜']);
     assert.deepEqual(stage.sent.slice(stowed).filter(([c]) => c === 'stage:bubble').map(([, b]) => b.text), ['午夜']);
   });
+  await t.test('lock consumes alerts, battery changes are transient and an old timer control is harmless', () => {
+    settings({ reminders: [{ id: 'once', enabled: true, kind: 'interval', intervalMinutes: 1, message: '锁屏' }] });
+    const first = notifications.length;
+    const before = disk();
+    for (const name of ['studio:timer', 'studio:pomodoro', 'studio:stop-timer', 'studio:manage-pets']) {
+      assert.throws(() => actions.get(name)(event), /仅限工坊/);
+    }
+    const timer = () => actions.get('studio:timer')(workshop);
+    assert.ok(actions.get('studio:pomodoro')(workshop, { work: 1, rest: 1, rounds: 2 }));
+    const initialTimer = timer();
+    assert.ok(item('结束番茄钟'));
+    powerMonitor.emit('on-battery');
+    assert.equal(read().onBattery, true);
+    powerMonitor.emit('lock-screen');
+    assert.deepEqual(read().pets, []);
+    wake(1);
+    powerMonitor.emit('unlock-screen');
+    assert.equal(timer().session.pomodoro.phase, 'rest');
+    assert.ok(read().pets.length);
+    assert.equal(read().focus, undefined);
+    assert.equal(actions.get('studio:stop-timer')(workshop, initialTimer.revision), false);
+    assert.ok(actions.get('studio:stop-timer')(workshop, timer().revision));
+    powerMonitor.emit('on-ac');
+    assert.equal(read().onBattery, false);
+    assert.equal(notifications.length, first);
+    assert.equal(disk(), before);
+  });
   await t.test('closed studio uses one notification and opens the update center only on click', async () => {
     const first = notifications.length;
     const previous = studio;

@@ -69,6 +69,15 @@ test('restore, long suspend and reversed clocks start with one short physics ste
   assert.deepEqual(f.steps, [1 / 60, 0.039, 1 / 60, 1 / 60, 1 / 60, 0.033]);
 });
 
+test('battery mode throttles drawing and AC restores the normal cadence', () => {
+  const { loop } = fixture();
+  loop.step(0, false, true);
+  assert.equal(loop.step(50, false, true), 0);
+  assert.equal(loop.step(67, false, true), 0.067);
+  assert.equal(loop.step(90, true, true), 0);
+  assert.equal(loop.step(91, true, false), 0.024);
+});
+
 test('idle and busy limits still accumulate skipped time and cap short stalls', () => {
   const { loop } = fixture();
   assert.equal(loop.step(0, false), 1 / 60);

@@ -1,3 +1,4 @@
+import type { TimerSnapshot, PomodoroPlan } from '../src/shared/focus';
 import type { CatchResult, Progress, ShareOptions, StageReaction } from '../src/shared/companion';
 import type { InvitationResult } from '../src/shared/invitations';
 import type { StageArea, StagePosition, StageState } from '../src/shared/stageLayout';
@@ -29,6 +30,15 @@ contextBridge.exposeInMainWorld('anypet', {
   getState: (): Promise<StageState> => ipcRenderer.invoke('state:get'),
   startFocus: (minutes: number, muted: boolean): Promise<boolean> =>
     ipcRenderer.invoke('stage:start-focus', minutes, muted),
+  startPomodoro: (plan: PomodoroPlan) => ipcRenderer.invoke('studio:pomodoro', plan),
+  getTimer: () => ipcRenderer.invoke('studio:timer'),
+  stopTimer: (revision: number) => ipcRenderer.invoke('studio:stop-timer', revision),
+  onTimer: (cb: (snapshot: TimerSnapshot) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, snapshot: TimerSnapshot) => cb(snapshot);
+    ipcRenderer.on('studio:timer-changed', handler);
+    return () => ipcRenderer.removeListener('studio:timer-changed', handler);
+  },
+  managePets: (ids: string[], action: string) => ipcRenderer.invoke('studio:manage-pets', ids, action),
   onStateChanged: (cb: (state: StageState) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: StageState) => cb(state);
     ipcRenderer.on('state:changed', handler);

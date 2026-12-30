@@ -31,6 +31,7 @@ interface ContextMenuState {
   x: number;
   y: number;
   measured: boolean;
+  interactionsOpen?: boolean;
 }
 
 interface ActiveBubble {
@@ -121,6 +122,7 @@ export default function StageApp() {
   }, [areaNotice]);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const interactionsRef = useRef<HTMLDivElement>(null);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menu !== null;
   const needsFullClearRef = useRef(true);
@@ -618,7 +620,11 @@ export default function StageApp() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const resize = () => {
+    const sizeCanvas = () => {
+      if (!entitiesRef.current.size) {
+        canvas.width = canvas.height = 1;
+        return;
+      }
       // Cap DPR at 1.5 to keep full-screen transparent canvas VRAM/fill overhead low
       const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       const w = window.innerWidth;
@@ -629,6 +635,9 @@ export default function StageApp() {
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    const resize = () => {
+      sizeCanvas();
       relocateGroup(false);
     };
 
@@ -664,8 +673,9 @@ export default function StageApp() {
         }
       }
 
-      const dt = frames.step(now, isHighActivity);
+      const dt = frames.step(now, isHighActivity, stateRef.current.onBattery);
       if (!dt) return;
+      if (canvas.width === 1) sizeCanvas();
 
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -817,10 +827,8 @@ export default function StageApp() {
     };
 
     const frames = new StageFrames(tick, () => {
-      ctx.save();
-      ctx.resetTransform();
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.restore();
+      // Drop the full-screen backing store while stowed or locked.
+      canvas.width = canvas.height = 1;
       prevDirtyRects = [];
       needsFullClearRef.current = true;
     });
@@ -1052,9 +1060,14 @@ export default function StageApp() {
     };
   }, []);
 
+  const hasMultiplePets = menu && appState.pets.some(p => p.active && p.id !== menu.petId);
   const menuPet: PetProfile | undefined = menu
     ? appState.pets.find((p) => p.id === menu.petId)
     : undefined;
+
+  useLayoutEffect(() => {
+    interactionsRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [menu?.interactionsOpen]);
 
   useLayoutEffect(() => {
     if (!menu || !menuPet) {
@@ -1362,61 +1375,63 @@ export default function StageApp() {
                 })
               }
             />
-            <MenuToggle
-              label="抛掷时撞飞其他桌宠"
-              checked={appState.settings.collisionsEnabled ?? true}
-              onClick={() => void window.anypet.updateSettings({
-                collisionsEnabled: !(appState.settings.collisionsEnabled ?? true),
-              })}
-            />
-            <MenuToggle
-              label="主动问候与日常小动作"
-              checked={appState.settings.autonomousEnabled ?? true}
-              onClick={() => void window.anypet.updateSettings({
-                autonomousEnabled: !(appState.settings.autonomousEnabled ?? true),
-              })}
-            />
-            <MenuToggle
-              label="⚔️ 桌宠自动打闹/贴贴"
-              checked={appState.settings.petInteractionsEnabled ?? true}
-              onClick={() =>
-                void window.anypet.updateSettings({
-                  petInteractionsEnabled: !(appState.settings.petInteractionsEnabled ?? true),
-                })
-              }
-            />
+            <button
+              type="button"
+              aria-expanded={!!menu.interactionsOpen}
+              onClick={() => setMenu({ ...menu, interactionsOpen: !menu.interactionsOpen })}
+              style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                padding: '7px 8px', borderRadius: 8, cursor: 'pointer',
+                border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.06)',
+                color: '#e5e7eb', fontSize: 12.5,
+              }}
+            >
+              互动
+              <span aria-hidden="true" style={{ color: '#ffb18c' }}>{menu.interactionsOpen ? '收起' : '展开'}</span>
+            </button>
+            {menu.interactionsOpen && (
+              <div ref={interactionsRef} role="group" aria-label="互动" style={{ display: 'grid', gap: 4, scrollMargin: 6 }}>
+                <MenuToggle
+                  label="抛掷时撞飞其他桌宠"
+                  checked={appState.settings.collisionsEnabled ?? true}
+                  onClick={() => void window.anypet.updateSettings({
+                    collisionsEnabled: !(appState.settings.collisionsEnabled ?? true),
+                  })}
+                />
+                <MenuToggle
+                  label="主动问候与日常小动作"
+                  checked={appState.settings.autonomousEnabled ?? true}
+                  onClick={() => void window.anypet.updateSettings({
+                    autonomousEnabled: !(appState.settings.autonomousEnabled ?? true),
+                  })}
+                />
+                <MenuToggle
+                  label="桌宠自动打闹/贴贴"
+                  checked={appState.settings.petInteractionsEnabled ?? true}
+                  onClick={() =>
+                    void window.anypet.updateSettings({
+                      petInteractionsEnabled: !(appState.settings.petInteractionsEnabled ?? true),
+                    })
+                  }
+                />
+                {hasMultiplePets && (
+                  <MenuActionButton
+                    label="立刻偷袭其他桌宠"
+                    onClick={() => {
+                      toysRef.current.clear();
+                      interactionManagerRef.current.triggerManualAttack(
+                        menuPet.id,
+                        entitiesRef.current,
+                        profile => rendererRef.current.getDisplaySize(profile),
+                        particlesRef.current
+                      );
+                      setMenu(null);
+                    }}
+                  />
+                )}
+              </div>
+            )}
           </div>
-
-          {appState.pets.filter((p) => p.active).length >= 2 && (
-            <div style={{ marginTop: 8 }}>
-              <button
-                onClick={() => {
-                  // An explicit command takes priority over waiting for another throw.
-                  toysRef.current.clear();
-                  interactionManagerRef.current.triggerManualAttack(
-                    menuPet.id,
-                    entitiesRef.current,
-                    (profile) => rendererRef.current.getDisplaySize(profile),
-                    particlesRef.current
-                  );
-                  setMenu(null);
-                }}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  border: '1px solid rgba(248, 113, 113, 0.55)',
-                  background: 'rgba(239, 68, 68, 0.2)',
-                  color: '#fecaca',
-                  cursor: 'pointer',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                }}
-              >
-                ⚡ 立刻偷袭其他桌宠
-              </button>
-            </div>
-          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
             <MenuActionButton
@@ -1450,7 +1465,7 @@ export default function StageApp() {
             />
           </div>
 
-          {appState.pets.filter((p) => p.active).length >= 2 && (
+          {hasMultiplePets && (
             <button
               type="button"
               onClick={() => {
@@ -1490,6 +1505,8 @@ function MenuToggle({
 }) {
   return (
     <button
+      type="button"
+      aria-pressed={checked}
       onClick={onClick}
       style={{
         display: 'flex',

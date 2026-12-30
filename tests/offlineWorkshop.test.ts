@@ -16,7 +16,9 @@ test('download requests model data only, progress follows completed bytes in ord
   const paths: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
     assert.equal(url.hostname, 'staticimgly.com');
-    assert.deepEqual(init, { signal, credentials: 'omit', redirect: 'error' });
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    assert.ok(init.signal instanceof AbortSignal && !init.signal.aborted);
     paths.push(url.pathname.split('/').at(-1)!);
     return responses.shift()!;
   });
@@ -32,12 +34,12 @@ test('failed, incomplete, misdirected and malformed downloads never produce a ca
     [new Response('', { status: 503 }), null, 1],
     [Response.json({}), null, 1],
     [manifest(maxModelBytes + 1), null, 1],
-    [manifest(), new Response('a'), 2],
-    [manifest(), new Response('abc'), 2],
-    [manifest(), new Response('ab', { status: 404 }), 2],
-    [manifest(5, 'https://example.invalid/part'), new Response('ab'), 2],
-    [manifest(5, 'part-b', 1), new Response('ab'), 2],
-    [manifest(6), new Response('ab'), 3],
+    [manifest(), new Response('a'), 3],
+    [manifest(), new Response('abc'), 3],
+    [manifest(), new Response('ab', { status: 404 }), 3],
+    [manifest(5, 'https://example.invalid/part'), new Response('ab'), 1],
+    [manifest(5, 'part-b', 1), new Response('ab'), 1],
+    [manifest(6), new Response('ab'), 1],
   ] as const) {
     const responses = [first, second, new Response('cde')];
     const mock = t.mock.method(globalThis, 'fetch', async () => responses.shift());
@@ -45,6 +47,24 @@ test('failed, incomplete, misdirected and malformed downloads never produce a ca
     assert.equal(mock.mock.calls.length, calls);
     mock.mock.restore();
   }
+});
+
+test('downloads at most four parts at once and reorders them for inference', async t => {
+  let active = 0, peak = 0;
+  const chunks = Array.from({ length: 9 }, (_, i) => ({ name: String(i), offsets: [i, i + 1] }));
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    if (url.pathname.endsWith('.json')) return Response.json({ '/models/isnet_fp16': { size: 9, chunks } });
+    const id = url.pathname.slice(-1);
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, id === '0' ? 20 : 1));
+    active--;
+    return new Response(id);
+  });
+  const ratios: number[] = [];
+  const result = await downloadModel(new AbortController().signal, n => ratios.push(n));
+  assert.equal(peak, 4);
+  assert.equal(await result.text(), '012345678');
+  assert.deepEqual(ratios, chunks.map((_, i) => (i + 1) / 9));
 });
 
 const settings: AiCartoonSettings = {

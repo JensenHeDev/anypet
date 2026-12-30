@@ -66,11 +66,11 @@ function manifest(index: WardrobeIndex, progress: Growth, memory?: MemoryFile): 
     settings: {
       ...fields(s, ['lockedClickThrough', 'soundEnabled', 'groundOffset', 'petInteractionsEnabled',
         'autonomousEnabled', 'collisionsEnabled', 'movementMode', 'autoLaunch', 'bubblesEnabled',
-        'lastSeenVersion', 'starPromptDismissed', 'autoDownloadUpdate',
+        'lastSeenVersion', 'autoDownloadUpdate',
         'lastUpdatePromptVersion', 'lastUpdatePromptAt']),
       lastStowedPetIds: s.lastStowedPetIds?.slice(),
       reminders: s.reminders?.map(r => fields(r, ['id', 'enabled', 'kind', 'time', 'weekdaysOnly',
-        'intervalMinutes', 'message'])),
+        'intervalMinutes', 'message', 'petId'])),
     },
     progress: parseGrowth(progress),
     ...(memory && { memoryVersion: 1, memory: parseMemory(memory) }),

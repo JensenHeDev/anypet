@@ -41,11 +41,22 @@ export function getReleaseTagUrl(version: string): string {
 }
 
 /**
- * Structured release notes bundled with the app so the post-update "What's New"
- * dialog opens instantaneously offline and supports multi-version aggregation.
+ * Bundled release history is available offline in the update center.
  * Keep newest versions at the top.
  */
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '1.8.1',
+    date: '2026-12-30',
+    items: [
+      { type: 'feat', text: '衣柜支持批量投放、收回主宠和分身，也可以单独收回分身' },
+      { type: 'feat', text: '提醒里新增番茄钟，可设置专注时间、轮间休息和轮数。每条提醒可指定传话桌宠' },
+      { type: 'improve', text: '午餐、下班、睡觉、喝水改为按需添加的模板。已启用或修改过的提醒继续保留' },
+      { type: 'improve', text: '右键展开「互动」可调整问候、碰撞与打闹，多宠时可手动偷袭。在线重绘的高级服务商配置默认折叠' },
+      { type: 'improve', text: '本地抠图支持并行下载和清除模型缓存，推理线程空闲两分钟后释放。按需加载姿态，锁屏时暂停绘制，电池供电时降低绘制频率' },
+      { type: 'improve', text: '更新中心可离线查看更新日志。发现新版本时会等编辑或弹窗结束再提醒，安装包体积更小' },
+    ],
+  },
   {
     version: '1.8.0',
     date: '2026-12-30',

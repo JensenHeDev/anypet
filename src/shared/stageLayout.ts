@@ -9,6 +9,8 @@ export interface StagePosition {
 }
 
 export interface StageState extends AppStatePayload {
+  screenLocked?: boolean;
+  onBattery?: boolean;
   focus?: import('./focus').FocusSession;
   initialBubble?: import('./types').StageBubblePayload;
   stagePositions?: StagePosition[];

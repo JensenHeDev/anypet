@@ -29,6 +29,57 @@ function fixture(...reminders: PetReminderRule[]) {
   return { scheduler, now, check, state, stow };
 }
 
+test('a Pomodoro runs bounded phases from their original deadlines, with play during breaks', () => {
+  const { now, check, scheduler } = fixture();
+  const plan = { work: 25, rest: 5, rounds: 3 };
+  for (const invalid of [null, { ...plan, work: 0 }, { ...plan, rest: 61 }, { ...plan, rounds: 1.5 },
+    { ...plan, rounds: 9 }, { ...plan, work: '25' }]) assert.equal(scheduler.startPomodoro(invalid, now), false);
+  assert.ok(scheduler.startPomodoro(plan, now));
+  check();
+  assert.equal(scheduler.focus?.pomodoro?.round, 1);
+  assert.match(check(27).bubble!.text, /休息/);
+  assert.equal(scheduler.timer?.endsAt, monday + 30 * minute);
+  assert.equal(scheduler.focus, undefined);
+  assert.equal(scheduler.start(1, false, now), false);
+  assert.match(check(3).bubble!.text, /第 2 轮/);
+  assert.equal(check().bubble, undefined);
+  assert.match(check(31, 0).bubble!.text, /第 3 轮/);
+  assert.equal(scheduler.timer?.endsAt, monday + 85 * minute);
+  assert.match(check(24).bubble!.text, /番茄钟完成/);
+  assert.equal(scheduler.timer, undefined);
+  assert.deepEqual(check(), {});
+});
+
+test('a stopped or stowed Pomodoro cannot replay missed alarms on restore', () => {
+  const { scheduler, check, now, stow, state } = fixture();
+  const plan = { work: 1, rest: 1, rounds: 2 };
+  assert.ok(scheduler.startPomodoro(plan, now));
+  check();
+  stow();
+  assert.deepEqual(check(1), { delay: minute });
+  assert.deepEqual(check(4), {});
+  stow(false);
+  assert.deepEqual(check(), {});
+  assert.ok(scheduler.startPomodoro(plan, now));
+  check(1);
+  assert.deepEqual(scheduler.check(state, now, true), {});
+  assert.deepEqual(check(10), {});
+});
+
+test('reminders use their selected main pet with an automatic fallback when stowed', () => {
+  const rule = interval(1);
+  const { check, state } = fixture(rule);
+  const [a, b] = state.pets;
+  a.active = b.active = true;
+  rule.petId = a.id;
+  check();
+  assert.equal(check(1).bubble?.petId, a.id);
+  a.active = false;
+  assert.equal(check(1).bubble?.petId, undefined);
+  rule.petId = b.id;
+  assert.equal(check(1).bubble?.petId, b.id);
+});
+
 test('daily targets follow the local calendar across Friday midnight, weekend and Monday', () => {
   const { now, check } = fixture(daily('00:00', true), { ...daily('00:00'), id: 'night', message: '睡觉' });
   now.wall = new Date(2026, 0, 9, 23, 59).getTime();

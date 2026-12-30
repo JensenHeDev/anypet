@@ -11,12 +11,12 @@ import { build } from 'vite';
 const project = fileURLToPath(new URL('../', import.meta.url));
 process.chdir(project);
 const [source, option] = process.argv.slice(2);
-assert.ok(['baseline', 'candidate'].includes(source) && (!option || option === '--quick'),
-  'Usage: npm run bench:stage -- baseline|candidate [--quick]');
+assert.ok(['baseline', 'v1.8.0', 'candidate'].includes(source) && (!option || option === '--quick'),
+  'Usage: npm run bench:stage -- baseline|v1.8.0|candidate [--quick]');
 fs.mkdirSync('build', { recursive: true });
 const root = fs.mkdtempSync(path.resolve('build', 'bench-' + source + '-'));
-if (source === 'baseline') {
-  const archive = execFileSync('git', ['archive', 'b892eb2', 'src', 'electron', 'index.html', 'package.json', 'vite.config.ts']);
+if (source !== 'candidate') {
+  const archive = execFileSync('git', ['archive', source === 'baseline' ? 'b892eb2' : '76cb810', 'src', 'electron', 'index.html', 'package.json', 'vite.config.ts']);
   execFileSync('tar', ['-xf', '-', '-C', root], { input: archive });
 } else {
   for (const file of ['src', 'electron', 'index.html', 'package.json', 'vite.config.ts']) {
@@ -25,6 +25,7 @@ if (source === 'baseline') {
 }
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
 if (source === 'baseline') assert.equal(version, '1.4.0');
+if (source === 'v1.8.0') assert.equal(version, '1.8.0');
 const stage = path.join(root, 'src/stage/StageApp.tsx');
 let code = fs.readFileSync(stage, 'utf8');
 function after(anchor, body) {
@@ -45,7 +46,8 @@ after('let mounted = true;',
     }
   };
   window.probe.reset();`);
-after('const reactTo = (pet: PetEntity, event: LifeEvent, speak = true) => {',
+after(source === 'baseline' ? 'const reactTo = (pet: PetEntity, event: LifeEvent, speak = true) => {' :
+  'const reactTo = (pet: PetEntity, event: LifeEvent, speak: boolean | string = true, partner?: PetEntity) => {',
   "if (event === 'ball') window.probe.catches++;");
 after('const tick = (now: number) => {', 'const start = performance.now(); window.probe.wakes++;');
 after('prevDirtyRects = nextDirtyRects;', `window.probe.frames.push(performance.now() - start);

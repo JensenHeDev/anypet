@@ -13,18 +13,15 @@ import {
 } from 'lucide-react';
 import { GITHUB_RELEASES_URL, GITHUB_REPO_URL } from '../shared/changelog';
 import type { UpdateStatePayload } from '../shared/types';
-import StarBanner from './StarBanner';
+import { compareSemver, getRecentReleases, getReleasesSince, getReleaseTagUrl } from '../shared/changelog';
 import './update.css';
 
 interface UpdateModalProps {
   prompt: boolean;
   updateState: UpdateStatePayload;
   autoDownloadUpdate: boolean;
-  showStarBanner: boolean;
+  lastSeenVersion?: string;
   onToggleAutoDownload: (enabled: boolean) => void;
-  onStarClick: () => void;
-  onDismissStar: () => void;
-  onOpenWhatsNew: () => void;
   onClose: () => void;
 }
 
@@ -48,11 +45,8 @@ export default function UpdateModal({
   prompt,
   updateState,
   autoDownloadUpdate,
-  showStarBanner,
+  lastSeenVersion,
   onToggleAutoDownload,
-  onStarClick,
-  onDismissStar,
-  onOpenWhatsNew,
   onClose,
 }: UpdateModalProps) {
   const [useMirror, setUseMirror] = useState(Boolean(updateState.useMirror));
@@ -339,7 +333,7 @@ export default function UpdateModal({
                 }}
               >
                 <Globe size={13} />
-                官方网站
+                项目主页
               </button>
               <button
                 type="button"
@@ -358,30 +352,11 @@ export default function UpdateModal({
                 }}
               >
                 <ExternalLink size={13} />
-                更新日志
-              </button>
-              <button
-                type="button"
-                onClick={onOpenWhatsNew}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '6px 11px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255, 132, 75, 0.3)',
-                  background: 'rgba(255, 132, 75, 0.1)',
-                  color: '#ffd3bd',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                <Sparkles size={13} />
-                近期更新
+                GitHub 发布页
               </button>
             </div>
           </div>}
+          {!prompt && <ReleaseHistory current={updateState.currentVersion} previous={lastSeenVersion} />}
           {updateState.stage === 'checking' && (
             <div
               style={{
@@ -675,11 +650,6 @@ export default function UpdateModal({
           )}
         </div>
 
-        {/* Dismissible Star banner */}
-        {!prompt && showStarBanner && (
-          <StarBanner onStar={onStarClick} onDismiss={onDismissStar} />
-        )}
-
         {/* Footer */}
         <div
           style={{
@@ -807,5 +777,40 @@ export default function UpdateModal({
         </div>
       </div>
     </dialog>
+  );
+}
+
+function ReleaseHistory({ current, previous }: { current: string; previous?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [since] = useState(previous);
+  const unread = since && compareSemver(current, since) > 0 ? getReleasesSince(since, current) : [];
+  const releases = getRecentReleases(Math.max(6, unread.length));
+  return (
+    <section className="release-history">
+      <button type="button" aria-expanded={expanded} aria-controls="release-list" onClick={() => {
+        if (!expanded && (!previous || compareSemver(current, previous) > 0)) {
+          void window.anypet.updateSettings({ lastSeenVersion: current }).catch(() => {});
+        }
+        setExpanded(!expanded);
+      }}>
+        <Sparkles size={14} aria-hidden /> 更新日志
+        {unread.length > 0 && <span>自 v{since} 以来 · {unread.length} 个版本</span>}
+        <span>{expanded ? '收起' : '展开'}</span>
+      </button>
+      <div id="release-list" hidden={!expanded}>
+        {expanded && releases.map(release => <article key={release.version}>
+          <header>
+            <strong>v{release.version}</strong>
+            <time>{release.date}</time>
+            <button type="button" aria-label={'打开 v' + release.version + ' 发布页'}
+              onClick={() => void window.anypet.openExternalUrl(getReleaseTagUrl(release.version))}>
+              详情 <ExternalLink size={12} aria-hidden />
+            </button>
+          </header>
+          <ul>{release.items.map((item, index) =>
+            <li key={index}><span>{({ feat: '新增', improve: '改进', fix: '修复' })[item.type]}</span>{item.text}</li>)}</ul>
+        </article>)}
+      </div>
+    </section>
   );
 }

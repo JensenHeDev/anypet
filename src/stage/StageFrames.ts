@@ -33,13 +33,14 @@ export class StageFrames {
   }
 
   /** Zero skips a frame. A fresh stage or a long suspend never incurs catch-up physics. */
-  step(now: number, busy: boolean): number {
+  step(now: number, busy: boolean, onBattery = false): number {
     const elapsed = this.lastTime === undefined ? 0 : now - this.lastTime;
     if (this.lastTime === undefined || elapsed >= 1000 || elapsed < 0) {
       this.lastTime = now;
       return 1 / 60;
     }
-    if (elapsed < 1000 / (busy ? 45 : 20)) return 0;
+    const fps = onBattery ? (busy ? 30 : 15) : (busy ? 45 : 20);
+    if (elapsed < 1000 / fps) return 0;
     this.lastTime = now;
     return Math.min(0.08, elapsed / 1000);
   }

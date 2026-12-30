@@ -248,7 +248,7 @@ function createTrayIcon(): Electron.NativeImage {
 function syncStageMouse(ignore = stageMouse !== 'capture'): void {
   if (!stageWin || stageWin.isDestroyed() || petStore.recovering) return;
   const { pets, settings } = petStore.loadState();
-  const mode = windowIpc.focus || settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl)
+  const mode = windowIpc.screenLocked || windowIpc.focus || settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl)
     ? 'inactive' : ignore ? 'forward' : 'capture';
   if (stageMouse === mode) return;
   stageWin.setIgnoreMouseEvents(mode !== 'capture', { forward: mode === 'forward' });
@@ -462,7 +462,9 @@ function rebuildTrayMenu(): void {
   const { pets, settings } = petStore.loadState();
   const activeCount = pets.filter((p) => p.active && p.imageDataUrl).length;
   const focus = windowIpc.focus;
-  const until = focus && new Date(focus.endsAt).toLocaleTimeString('zh-CN', {
+  const timer = windowIpc.timer;
+  const plan = timer?.pomodoro;
+  const until = timer && new Date(timer.endsAt).toLocaleTimeString('zh-CN', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
   const mainCount = pets.filter((p) => !p.clonedFrom && p.imageDataUrl).length;
@@ -519,9 +521,10 @@ function rebuildTrayMenu(): void {
       click: () => toggleStowOrRestoreAll(activeCount > 0),
     },
     { type: 'separator' },
-    ...(focus ? [{
-      label: `提前结束专注（到 ${until}${focus.muted ? ' · 本次静音' : ''}）`,
-      click: () => windowIpc.endFocus(focus),
+    ...(timer ? [{
+      label: plan ? `结束番茄钟（${plan.round}/${plan.rounds} · ${focus ? '专注' : '休息'}到 ${until}）`
+        : `提前结束专注（到 ${until}${timer.muted ? ' · 本次静音' : ''}）`,
+      click: () => windowIpc.endFocus(timer),
     }] : []),
     {
       label: '🔒 专注防误触模式（半透明穿透）',
@@ -571,16 +574,12 @@ function rebuildTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: '🔔 自定义提醒设置...',
+      label: '🔔 番茄钟与自定义提醒...',
       click: () => openStudioWindow(undefined, 'reminders'),
     },
     {
       label: '📖 使用指南',
       click: () => openStudioWindow(undefined, 'guide'),
-    },
-    {
-      label: '✨ 近期更新日志',
-      click: () => openStudioWindow(undefined, 'whatsnew'),
     },
     {
       label:
@@ -659,6 +658,14 @@ function setupIpc(): void {
     }
   });
 
+  ipcMain.handle('studio:manage-pets', (event, ids: unknown, action: unknown) => {
+    const { store } = windowIpc.requireStudio(event);
+    if (store.recovering) return 0;
+    const count = store.managePets(ids, action);
+    if (count) broadcastState();
+    return count;
+  });
+
   ipcMain.handle('pet:delete', (_e, id: string) => {
     petStore.deletePet(id);
     broadcastState();
@@ -702,7 +709,7 @@ function setupIpc(): void {
   });
 
   ipcMain.handle('stage:test-bubble', (_e, payload: StageBubblePayload) => {
-    if (!petStore.recovering && !windowIpc.focus?.muted && stageWin && !stageWin.isDestroyed()) {
+    if (!petStore.recovering && !windowIpc.screenLocked && !windowIpc.focus?.muted && stageWin && !stageWin.isDestroyed()) {
       stageWin.webContents.send('stage:bubble', payload);
     }
   });
@@ -779,6 +786,15 @@ function startRuntime(initialState: AppStatePayload) {
   createStageWindow();
   setupTray();
   windowIpc.refreshSchedule();
+  const lock = (locked: boolean) => {
+    windowIpc.setScreenLocked(locked);
+    syncStageMouse(true);
+  };
+  powerMonitor.on('lock-screen', () => lock(true));
+  powerMonitor.on('unlock-screen', () => lock(false));
+  powerMonitor.on('on-battery', () => windowIpc.setBattery(true));
+  powerMonitor.on('on-ac', () => windowIpc.setBattery(false));
+  windowIpc.setBattery(powerMonitor.isOnBatteryPower?.() ?? false);
   powerMonitor.on('suspend', () => windowIpc.suspendSchedule());
   powerMonitor.on('resume', () => {
     // A dock can disappear while asleep without a display-removed event.

@@ -65,6 +65,13 @@ function checkPackage() {
   const unpacked = path.join(out, 'win-unpacked');
   const app = path.join(unpacked, 'resources', 'app');
   assert.equal(json(path.join(app, 'package.json')).version, version);
+  const runtime = path.join(app, 'dist', 'ort');
+  assert.deepEqual(fs.readdirSync(runtime).sort(), ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']);
+  assert.ok(!fs.existsSync(path.join(app, 'node_modules')));
+  assert.equal(fs.readdirSync(path.join(app, 'dist', 'assets')).filter(name => name.endsWith('.wasm')).length, 0);
+  for (const locale of pkg.build.electronLanguages) {
+    assert.ok(fs.existsSync(path.join(unpacked, 'locales', locale + '.pak')));
+  }
   for (const file of [pkg.main, 'dist/index.html', 'dist-electron/electron/updateIntegrity.js']) {
     assert.ok(fs.statSync(path.join(app, file)).size > 0, 'Missing app file: ' + file);
   }

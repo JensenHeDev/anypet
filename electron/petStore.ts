@@ -1,5 +1,7 @@
 import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { reminderTemplates } from '../src/shared/reminderTemplates';
 import { finishImport, prepareImport } from './packCommit';
 import path from 'node:path';
 import {
@@ -31,39 +33,10 @@ import {
   hasGrowthHistory, hasRecoveryFiles, listSnapshots, restoreGrowth, restoreMemory, restoreSnapshot, syncMemory,
 } from './snapshots';
 
-export const DEFAULT_REMINDERS: PetReminderRule[] = [
-  {
-    id: 'rem-lunch',
-    enabled: false,
-    kind: 'daily',
-    time: '12:00',
-    weekdaysOnly: false,
-    message: '🍚 干饭时间到啦！别忘了吃午饭~',
-  },
-  {
-    id: 'rem-offwork',
-    enabled: false,
-    kind: 'daily',
-    time: '18:00',
-    weekdaysOnly: true,
-    message: '🎉 到点下班啦！快收拾东西准备溜~',
-  },
-  {
-    id: 'rem-sleep',
-    enabled: false,
-    kind: 'daily',
-    time: '23:00',
-    weekdaysOnly: false,
-    message: '🌙 夜深啦，主人早点休息哦~',
-  },
-  {
-    id: 'rem-water',
-    enabled: false,
-    kind: 'interval',
-    intervalMinutes: 45,
-    message: '💧 主人该喝口水、活动一下颈椎啦~',
-  },
-];
+function isUserReminder(rule: PetReminderRule) {
+  const template = reminderTemplates.find(t => t.legacyId === rule.id);
+  return !template || !isDeepStrictEqual(rule, { id: rule.id, enabled: false, ...template.preset });
+}
 
 const DEFAULT_SETTINGS: GlobalSettings = {
   lockedClickThrough: false,
@@ -74,8 +47,6 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   lastStowedPetIds: [],
   autoLaunch: false,
   bubblesEnabled: true,
-  reminders: DEFAULT_REMINDERS.map((r) => ({ ...r })),
-  starPromptDismissed: false,
   autoDownloadUpdate: false,
 };
 
@@ -499,7 +470,7 @@ export class PetStore {
         if (firstRun) {
           const initial = {
             pets: createStarterPets(),
-            settings: { ...DEFAULT_SETTINGS, lastSeenVersion: this.version },
+            settings: { ...DEFAULT_SETTINGS, reminders: [], lastSeenVersion: this.version },
           };
           return { state: initial, index: commitWardrobe(dir, initial, this.version, this.verified, this.memory) };
         }
@@ -587,15 +558,12 @@ export class PetStore {
         lastStowedPetIds: Array.isArray(raw.settings?.lastStowedPetIds)
           ? raw.settings!.lastStowedPetIds
           : [],
-        reminders: Array.isArray(raw.settings?.reminders)
-          ? raw.settings!.reminders
-          : DEFAULT_REMINDERS.map((r) => ({ ...r })),
+        reminders: (settings.reminders ?? []).filter(isUserReminder),
         lastSeenVersion:
           typeof raw.settings?.lastSeenVersion === 'string' &&
           raw.settings.lastSeenVersion.trim()
             ? raw.settings.lastSeenVersion.trim()
             : undefined,
-        starPromptDismissed: raw.settings?.starPromptDismissed ?? false,
         autoDownloadUpdate: raw.settings?.autoDownloadUpdate ?? false,
       },
     };
@@ -715,6 +683,35 @@ export class PetStore {
     this.persistState(nextState);
     this.state = nextState;
     return { state: nextState, clonedId };
+  }
+
+  /** One save for the entire selection. A partial stow leaves the boss-key group intact. */
+  public managePets(ids: unknown, action: unknown): number {
+    const current = this.loadState();
+    if (!Array.isArray(ids) || !ids.length || ids.length > current.pets.length ||
+        !ids.every(id => typeof id === 'string') ||
+        (action !== 'deploy' && action !== 'stow' && action !== 'recall')) return 0;
+    const selected = new Set(ids);
+    const mains = current.pets.filter(p => !p.clonedFrom && selected.has(p.id));
+    if (mains.length !== selected.size || (action === 'deploy' && mains.some(p => !p.imageDataUrl))) return 0;
+    let changed = 0;
+    const pets: PetProfile[] = [];
+    for (const pet of current.pets) {
+      if (action !== 'deploy' && pet.clonedFrom && selected.has(pet.clonedFrom)) {
+        changed++;
+      } else if (action !== 'recall' && selected.has(pet.id) && pet.active !== (action === 'deploy')) {
+        pets.push({ ...pet, active: action === 'deploy' });
+        changed++;
+      } else pets.push(pet);
+    }
+    if (!changed) return 0;
+    const state = { ...current, pets };
+    if (action === 'stow' && !pets.some(p => p.active && p.imageDataUrl)) {
+      state.settings = { ...current.settings, lastStowedPetIds: mains.filter(p => p.active).map(p => p.id) };
+    }
+    this.persistState(state);
+    this.state = state;
+    return changed;
   }
 
   public updateSettings(partial: Partial<GlobalSettings>): AppStatePayload {

@@ -38,11 +38,18 @@ function fixtureModel() {
 async function run() {
   const store = new PetStore({ appData: tmp, userData: tmp, version });
   store.loadState();
-  store.updateSettings({ lastSeenVersion: version, starPromptDismissed: true, reminders: [] });
+  store.updateSettings({ lastSeenVersion: '1.4.0' });
   const settings = { provider: 'volcengine', baseUrl: 'https://example.invalid/test', model: 'fixture' };
   assert.equal(store.changeAi({ action: 'session', settings, replacement: 'virtual-workshop' }).ok, true);
   let studioWin;
-  registerWindowIpc(() => ({ store, studioWin }));
+  let wall = Date.now();
+  const bridge = registerWindowIpc(() => ({ store, studioWin }), undefined, () => ({ wall, steady: 0 }));
+  ipcMain.handle('settings:update', (_, data) => { store.updateSettings(data); bridge.broadcast(); });
+  ipcMain.handle('studio:manage-pets', (_, ids, action) => {
+    const count = store.managePets(ids, action);
+    if (count) bridge.broadcast();
+    return count;
+  });
   ipcMain.handle('update:get-state', () => ({ currentVersion: version, stage: 'idle' }));
   ipcMain.handle('studio:consume-pending-import', () => null);
   const remote = [], local = [], posts = [], errors = [];
@@ -143,6 +150,71 @@ async function run() {
 
   const original = await open();
   await see('模型未下载');
+  assert.equal(await evaluate(() => document.querySelectorAll('dialog[open], [role="dialog"]').length), 0);
+  await click('衣柜 (');
+  await click('批量管理');
+  await evaluate(() => document.querySelector('.selection-bar input').click());
+  await click('收回主宠和分身');
+  assert.ok(store.loadState().pets.every(p => !p.active));
+  await click('批量管理');
+  await evaluate(() => document.querySelector('.selection-bar input').click());
+  await click('批量投放');
+  assert.ok(store.loadState().pets.every(p => p.active));
+  await click('提醒');
+  await see('开始番茄钟');
+  assert.ok(await evaluate(() => [...document.querySelectorAll('.pomodoro, .pomodoro form')]
+    .every(el => el.scrollWidth <= el.clientWidth + 1)));
+  await click('开始番茄钟');
+  await see('第 1/4 轮 · 专注');
+  await evaluate(() => document.querySelector('[aria-label="关闭提醒"]').click());
+  wall += 25 * 60_000;
+  bridge.refreshSchedule();
+  await click('提醒');
+  await see('第 1/4 轮 · 休息');
+  await click('结束番茄钟');
+  await see('开始番茄钟');
+  assert.ok(await evaluate(() => {
+    const picker = document.querySelector('[aria-label="从模板添加提醒"]');
+    return !document.querySelector('.reminder-target') && picker.options.length === 5 &&
+      picker.parentElement.scrollWidth <= picker.parentElement.clientWidth + 1;
+  }), 'empty reminder list with four templates');
+  const addTemplate = async name => {
+    await evaluate(name => {
+      const picker = document.querySelector('[aria-label="从模板添加提醒"]');
+      picker.value = [...picker.options].find(o => o.text.includes(name)).value;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    }, name);
+    await wait(() => evaluate(() => document.querySelector('[aria-label="从模板添加提醒"]').value === ''),
+      'ready to select another template');
+  };
+  for (const name of ['午餐', '下班', '睡觉', '喝水', '喝水']) await addTemplate(name);
+  assert.equal(store.loadState().settings.reminders.length, 0, 'templates only affect the draft');
+  assert.ok(await evaluate(() => document.activeElement.matches('input[type=number]')));
+  await evaluate(() => document.querySelector('[aria-label="启用这条提醒"]').click());
+  await click('添加间隔提醒');
+  await evaluate(() => {
+    const target = document.querySelector('.reminder-target select');
+    target.selectedIndex = 1;
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('保存提醒设置');
+  const saved = store.loadState().settings.reminders;
+  assert.equal(saved[0].petId, store.loadState().pets[0].id);
+  assert.equal(new Set(saved.map(r => r.id)).size, 6, 'each selection has an independent ID');
+  assert.deepEqual(saved.map(r => [r.time || r.intervalMinutes, !!r.weekdaysOnly, r.enabled]), [
+    ['12:00', false, false], ['18:00', true, true], ['23:00', false, true],
+    [45, false, true], [45, false, true], [60, false, true],
+  ]);
+  await evaluate(() => document.querySelector('[aria-label="关闭提醒"]').click());
+  await click('提醒');
+  assert.equal(await evaluate(() => document.querySelectorAll('.reminder-target').length), 6);
+  await evaluate(() => document.querySelectorAll('[title="删除此提醒"]').forEach(button => button.click()));
+  await click('保存提醒设置');
+  assert.deepEqual(store.loadState().settings.reminders, []);
+  console.log('PASS on-demand templates, repeat selection, custom interval, save, reopen and clear');
+  await evaluate(() => document.querySelector('[aria-label="关闭提醒"]').click());
+  await click('造物工坊');
+  console.log('PASS batch wardrobe, targeted reminder and Pomodoro controls across dialog close and reopen');
   await click('纯色秒抠');
   await click('橡皮擦');
   const unpainted = await canvas();
@@ -262,13 +334,32 @@ async function run() {
   await see('运行时不可用');
   await see('模型已缓存');
   assert.ok(await canvas() === initial);
-  await evaluate(() => { window.noWasm = false; });
+  await evaluate(() => {
+    window.noWasm = false;
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms === 120_000) window.expireSession = fn;
+      return schedule(fn, ms, ...args);
+    };
+    const terminate = Worker.prototype.terminate;
+    window.released = 0;
+    Worker.prototype.terminate = function () { window.released++; terminate.call(this); };
+  });
   await click('AI 智能抠图');
   await see('重新抠图');
   assert.ok(await canvas() === inferred);
   assert.equal(await attempts(), 0);
   assert.equal(posts.length, 3);
-  console.log('PASS manual retry, model commit, missing runtime, real CPU inference and cold offline reuse');
+  await evaluate(() => window.expireSession());
+  await see('运行时待加载');
+  assert.equal(await evaluate(() => window.released), 1);
+  await see('模型已缓存');
+  await click('重新抠图');
+  await see('空闲 2 分钟后释放内存');
+  await wait(() => evaluate(() => !!document.querySelector('.cutout-status button:enabled')), 'reloaded model');
+  assert.equal(await attempts(), 0);
+  assert.ok(await canvas() === inferred);
+  console.log('PASS manual retry, model commit, missing runtime, real CPU inference, idle worker release and offline reuse');
 
   // Replace only this test profile's model with the same number of bad bytes.
   await evaluate(() => new Promise((resolve, reject) => {
@@ -318,6 +409,16 @@ async function run() {
   assert.deepEqual(remote, []);
   assert.deepEqual(errors, []);
   console.log('PASS corrupt model evicted, quota failure allows current session only, no remote requests');
+  await open();
+  await evaluate(() => { window.allowDownload = true; window.confirm = () => true; });
+  await click('AI 智能抠图');
+  await click('清除模型缓存');
+  await see('模型未下载');
+  await open(false);
+  await see('模型未下载');
+  assert.equal(await attempts(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS user cache removal persists across workshop restart');
 }
 
 const timeout = setTimeout(() => { console.error('Workshop timeout'); app.exit(1); }, 45000);

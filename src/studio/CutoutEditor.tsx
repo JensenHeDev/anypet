@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import './desktopControls.css';
 import {
   AlignEndHorizontal,
   Eraser,
@@ -37,7 +38,7 @@ import type {
 import { JellyRenderer } from '../stage/JellyRenderer';
 import { PetEntity } from '../stage/PetEntity';
 import { ParticleSystem } from '../stage/ParticleSystem';
-import { cancelModelDownload, runAiBackgroundRemoval, useCutoutStatus } from './bgRemoval';
+import { cancelModelDownload, clearModelCache, runAiBackgroundRemoval, useCutoutStatus } from './bgRemoval';
 import RedrawDialog from './RedrawDialog';
 import {
   drawImageToWorkingCanvas,
@@ -136,6 +137,16 @@ const AI_PROVIDER_PRESETS: ProviderPreset[] = [
     helperText: '兼容硅基流动、OneAPI / NewAPI 等标准生图接口',
   },
 ];
+
+function providerOrigin(baseUrl: string) {
+  try {
+    const url = new URL(baseUrl);
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
+  } catch {
+    // A partially typed address is not yet a URL.
+  }
+  return '请检查接口地址';
+}
 
 function getProviderPreset(id?: AiCartoonProviderId): ProviderPreset {
   return AI_PROVIDER_PRESETS.find((p) => p.id === id) ?? AI_PROVIDER_PRESETS[0];
@@ -1823,6 +1834,13 @@ export default function CutoutEditor({
         <div className="cutout-status" role="status">
           <span>本机抠图 · {cutoutStatus.runtime}</span>
           <span>{cutoutStatus.model}{cutoutStatus.model === '模型下载中' && ` ${cutoutStatus.percent}%`}</span>
+          {cutoutStatus.resident && <span>空闲 2 分钟后释放内存</span>}
+          {cutoutStatus.model === '模型已缓存' &&
+            <button type="button" disabled={cutoutStatus.busy || !!processingText} onClick={() => {
+              if (window.confirm('清除本机抠图模型？下次使用需要联网重新下载，照片和草稿不受影响。')) {
+                void clearModelCache().catch(() => window.alert('清除失败，请关闭工坊后重试。'));
+              }
+            }}>清除模型缓存</button>}
           {cutoutStatus.model === '模型下载中' && processingText &&
             <button type="button" onClick={cancelModelDownload}>停止下载，继续编辑</button>}
           {!online ? <strong>离线 · 纯色秒抠和画笔可用</strong>
@@ -2890,68 +2908,49 @@ export default function CutoutEditor({
               </button>
             </div>
 
-            <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.5 }}>
-              {activeProviderPreset.helperText}
-            </div>
-
-            {/* Provider switcher */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
-              {AI_PROVIDER_PRESETS.map((p) => {
-                const selected = providerInput === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleSelectProvider(p.id)}
-                    style={{
-                      padding: '7px 6px',
-                      borderRadius: 8,
-                      border: selected
-                        ? '1px solid #ff844b'
-                        : '1px solid rgba(255,255,255,0.11)',
-                      background: selected
-                        ? 'rgba(255, 132, 75, 0.22)'
-                        : 'rgba(255,255,255,0.04)',
-                      color: selected ? '#ffd3bd' : '#cbd5e1',
-                      fontSize: 11.5,
-                      fontWeight: selected ? 700 : 500,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 2,
-                    }}
-                  >
-                    <span>{p.label}</span>
-                    {p.badge && (
-                      <span style={{ fontSize: 9.5, color: selected ? '#ffb18c' : '#7dd3fc' }}>
-                        {p.badge}
-                      </span>
-                    )}
+            <details className="provider-settings">
+              <summary>
+                高级服务商配置
+                <span>{activeProviderPreset.label} · {modelInput.trim() || activeProviderPreset.defaultModel}</span>
+                <small>接收地址　{providerOrigin(baseUrlInput.trim() || activeProviderPreset.defaultBaseUrl)}</small>
+              </summary>
+              <div className="provider-options" role="group" aria-label="选择服务商">
+                {AI_PROVIDER_PRESETS.map(p => (
+                  <button key={p.id} type="button" disabled={configBusy}
+                    aria-pressed={providerInput === p.id} onClick={() => handleSelectProvider(p.id)}>
+                    {p.label}
+                    {p.badge && <small>{p.badge}</small>}
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+              <p>{activeProviderPreset.helperText}</p>
+              <label>
+                生图模型 / 接入点 ID
+                <input type="text" value={modelInput} disabled={configBusy}
+                  onChange={e => setModelInput(e.target.value)} placeholder={activeProviderPreset.defaultModel} />
+              </label>
+              <div className="model-options" role="group" aria-label="预设模型">
+                {activeProviderPreset.modelPresets.map(model => (
+                  <button key={model} type="button" disabled={configBusy}
+                    aria-pressed={modelInput === model} onClick={() => setModelInput(model)}>
+                    {model}
+                  </button>
+                ))}
+              </div>
+              <label>
+                接口地址 (Base URL)
+                <input type="text" value={baseUrlInput} disabled={configBusy}
+                  onChange={e => setBaseUrlInput(e.target.value)} placeholder={activeProviderPreset.defaultBaseUrl} />
+              </label>
+            </details>
 
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                type="password" aria-label="新的 API 密钥" autoComplete="new-password"
-                spellCheck={false} disabled={configBusy}
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder={aiCartoonSettings?.configured ? '已配置，输入新密钥可替换' : activeProviderPreset.keyPlaceholder}
-                style={{
-                  flex: 1,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'rgba(0,0,0,0.35)',
-                  color: '#fff',
-                  fontSize: 12.5,
-                  outline: 'none',
-                }}
-              />
-            </div>
+            <label className="provider-key">
+              API 密钥
+              <input type="password" aria-label="新的 API 密钥" autoComplete="new-password"
+                spellCheck={false} disabled={configBusy} value={apiKeyInput}
+                onChange={e => setApiKeyInput(e.target.value)}
+                placeholder={aiCartoonSettings?.configured ? '已配置，输入新密钥可替换' : activeProviderPreset.keyPlaceholder} />
+            </label>
             <div style={{ lineHeight: 1.6, color: '#cbd5e1' }}>
               <strong style={{ color: '#ffd3bd' }}>
                 {aiCartoonSettings?.sessionOnly ? '已配置 · 仅本次使用' :
@@ -2962,72 +2961,8 @@ export default function CutoutEditor({
               {aiCartoonSettings?.savedKey === 'locked' &&
                 <div>无法解锁已保存的密钥。可临时使用其他密钥，原配置会保留。</div>}
               {!aiCartoonSettings?.canProtect && <div>系统保护不可用，新增密钥只能在本次运行中使用。</div>}
-              <div>更换平台或地址需重新输入密钥。仅本次使用不会改动已保存的配置。</div>
-              <div>生成时会将原照发送到所选接口。请确认地址可信。</div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>生图模型 / 接入点 ID</span>
-                <input
-                  type="text"
-                  value={modelInput}
-                  onChange={(e) => setModelInput(e.target.value)}
-                  placeholder={activeProviderPreset.defaultModel}
-                  style={{
-                    padding: '7px 9px',
-                    borderRadius: 8,
-                    border: '1px solid rgba(255,255,255,0.14)',
-                    background: 'rgba(0,0,0,0.35)',
-                    color: '#fff',
-                    fontSize: 12,
-                    outline: 'none',
-                  }}
-                />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>接口地址 (Base URL)</span>
-                <input
-                  type="text"
-                  value={baseUrlInput}
-                  onChange={(e) => setBaseUrlInput(e.target.value)}
-                  placeholder={activeProviderPreset.defaultBaseUrl}
-                  style={{
-                    padding: '7px 9px',
-                    borderRadius: 8,
-                    border: '1px solid rgba(255,255,255,0.14)',
-                    background: 'rgba(0,0,0,0.35)',
-                    color: '#fff',
-                    fontSize: 12,
-                    outline: 'none',
-                  }}
-                />
-              </label>
-            </div>
-
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-              {activeProviderPreset.modelPresets.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setModelInput(m)}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: 6,
-                    border:
-                      modelInput === m
-                        ? '1px solid #ff844b'
-                        : '1px solid rgba(255,255,255,0.1)',
-                    background:
-                      modelInput === m ? 'rgba(255,132,75,0.2)' : 'rgba(255,255,255,0.04)',
-                    color: modelInput === m ? '#ffd3bd' : '#94a3b8',
-                    fontSize: 11,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {m}
-                </button>
-              ))}
+              <div>更换服务商或地址需重新输入密钥。「仅本次使用」不会更改已保存的配置。</div>
+              <div>确认重绘后会向上述地址发送照片，服务商可能收费。</div>
             </div>
 
             {configError && <div role="alert" style={{ color: '#fca5a5' }}>{configError}</div>}

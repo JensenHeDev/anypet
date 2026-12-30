@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Check, Clock, MessageCircle, Play, Plus, Timer, Trash2, X } from 'lucide-react';
-import type { PetReminderKind, PetReminderRule } from '../shared/types';
+import Pomodoro from './Pomodoro';
+import type { PetReminderRule, WardrobePet } from '../shared/types';
+import { reminderTemplates, type ReminderPreset } from '../shared/reminderTemplates';
+import './desktopControls.css';
 
 interface RemindersModalProps {
   bubblesEnabled: boolean;
@@ -8,13 +11,15 @@ interface RemindersModalProps {
   hasActivePets: boolean;
   onToggleBubbles: (enabled: boolean) => void;
   onSaveReminders: (next: PetReminderRule[]) => Promise<void>;
-  onTestBubble: (text: string) => void;
+  pets: WardrobePet[];
+  onTestBubble: (text: string, petId?: string) => void;
   onClose: () => void;
 }
 
 export default function RemindersModal({
   bubblesEnabled,
   reminders,
+  pets,
   hasActivePets,
   onToggleBubbles,
   onSaveReminders,
@@ -25,6 +30,7 @@ export default function RemindersModal({
     reminders.map((r) => ({ ...r }))
   );
   const [dirty, setDirty] = useState(false);
+  const [addedId, setAddedId] = useState<string>();
   const [savedToast, setSavedToast] = useState(false);
   const [testNotice, setTestNotice] = useState<string | null>(null);
 
@@ -41,25 +47,10 @@ export default function RemindersModal({
     setDirty(true);
   };
 
-  const addRule = (kind: PetReminderKind) => {
-    const next: PetReminderRule =
-      kind === 'daily'
-        ? {
-            id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            enabled: true,
-            kind: 'daily',
-            time: '15:00',
-            weekdaysOnly: false,
-            message: '☕ 休息一下，喝杯下午茶吧~',
-          }
-        : {
-            id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            enabled: true,
-            kind: 'interval',
-            intervalMinutes: 60,
-            message: '👀 眺望远处 20 秒，保护眼睛哦~',
-          };
-    setDraft((prev) => [...prev, next]);
+  const addRule = (preset: ReminderPreset) => {
+    const next = { ...preset, id: `rem-${crypto.randomUUID()}`, enabled: true };
+    setDraft(prev => [...prev, next]);
+    setAddedId(next.id);
     setDirty(true);
   };
 
@@ -85,14 +76,14 @@ export default function RemindersModal({
     window.setTimeout(() => setSavedToast(false), 1800);
   };
 
-  const handleTest = (msg: string) => {
+  const handleTest = (msg: string, petId?: string) => {
     if (!hasActivePets) {
       setTestNotice('当前桌面没有活跃桌宠，请先放一只上桌面再测试气泡效果');
       window.setTimeout(() => setTestNotice(null), 2600);
       return;
     }
     setTestNotice(null);
-    onTestBubble(msg.trim() || '🐾 主人，提醒时间到啦~');
+    onTestBubble(msg.trim() || '🐾 主人，提醒时间到啦~', petId);
   };
 
   return (
@@ -111,6 +102,9 @@ export default function RemindersModal({
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="番茄钟与桌宠提醒"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(680px, 100%)',
@@ -139,12 +133,13 @@ export default function RemindersModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Bell size={17} color="#ff844b" />
             <span style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
-              桌宠对话气泡与自定义提醒
+              番茄钟与桌宠提醒
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="关闭提醒"
             style={{
               border: '1px solid rgba(255,255,255,0.12)',
               background: 'rgba(255,255,255,0.05)',
@@ -164,11 +159,13 @@ export default function RemindersModal({
           style={{
             padding: '14px 18px',
             overflowY: 'auto',
+            minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
             gap: 12,
           }}
         >
+          <Pomodoro active={hasActivePets} />
           {/* Spontaneous interaction bubbles switch */}
           <label
             style={{
@@ -202,62 +199,28 @@ export default function RemindersModal({
             />
           </label>
 
-          {/* Reminder section header */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-              marginTop: 2,
-            }}
-          >
-            <div style={{ fontSize: 12.5, color: '#94a3b8' }}>
-              到点时桌宠会准点冒暖色气泡并发送系统通知提醒你（一键收纳时不会强行打扰）
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                onClick={() => addRule('daily')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '5px 10px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255, 132, 75, 0.35)',
-                  background: 'rgba(255, 132, 75, 0.14)',
-                  color: '#ffd3bd',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                <Plus size={13} />
-                添加定点提醒
-              </button>
-              <button
-                type="button"
-                onClick={() => addRule('interval')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '5px 10px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(56, 189, 248, 0.35)',
-                  background: 'rgba(56, 189, 248, 0.12)',
-                  color: '#7dd3fc',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                <Plus size={13} />
-                添加间隔提醒
-              </button>
-            </div>
+          <div className="reminder-actions">
+            <strong>桌宠提醒</strong>
+            <select aria-label="从模板添加提醒" value="" onChange={event => {
+              const template = reminderTemplates.find(t => t.legacyId === event.target.value);
+              if (template) addRule(template.preset);
+            }}>
+              <option value="" disabled>从模板添加</option>
+              {reminderTemplates.map(t => <option key={t.legacyId} value={t.legacyId}>{t.label}</option>)}
+            </select>
+            <button type="button" onClick={() => addRule({
+              kind: 'daily', time: '15:00', weekdaysOnly: false, message: '☕ 休息一下，喝杯下午茶吧~',
+            })}>
+              <Plus size={14} aria-hidden="true" />添加定点提醒
+            </button>
+            <button type="button" onClick={() => addRule({
+              kind: 'interval', intervalMinutes: 60, message: '👀 眺望远处 20 秒，保护眼睛哦~',
+            })}>
+              <Plus size={14} aria-hidden="true" />添加间隔提醒
+            </button>
+          </div>
+          <div style={{ fontSize: 12.5, color: '#94a3b8' }}>
+            保存后，桌宠会用气泡和系统通知提醒你。锁屏或全部收纳时静默，恢复后不补发。
           </div>
 
           {testNotice && (
@@ -276,23 +239,9 @@ export default function RemindersModal({
           )}
 
           {/* Reminder rows */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {draft.length === 0 ? (
-              <div
-                style={{
-                  padding: '22px 16px',
-                  textAlign: 'center',
-                  borderRadius: 12,
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px dashed rgba(255,255,255,0.12)',
-                  color: '#94a3b8',
-                  fontSize: 12.5,
-                }}
-              >
-                暂无提醒规则，点击上方按钮添加「几点吃饭 / 下班 / 喝水」提醒吧！
-              </div>
-            ) : (
-              draft.map((rule) => (
+          {draft.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {draft.map((rule) => (
                 <div
                   key={rule.id}
                   style={{
@@ -321,6 +270,7 @@ export default function RemindersModal({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <input
                         type="checkbox"
+                        aria-label="启用这条提醒"
                         checked={rule.enabled}
                         onChange={(e) => updateRule(rule.id, { enabled: e.target.checked })}
                         style={{ width: 15, height: 15, accentColor: '#ff844b', cursor: 'pointer' }}
@@ -349,6 +299,8 @@ export default function RemindersModal({
                         <>
                           <input
                             type="time"
+                            aria-label="提醒时间"
+                            autoFocus={rule.id === addedId}
                             value={rule.time || '12:00'}
                             onChange={(e) => updateRule(rule.id, { time: e.target.value })}
                             style={{
@@ -395,6 +347,7 @@ export default function RemindersModal({
                           <span>每隔</span>
                           <input
                             type="number"
+                            autoFocus={rule.id === addedId}
                             min={1}
                             max={480}
                             value={rule.intervalMinutes ?? 45}
@@ -423,7 +376,7 @@ export default function RemindersModal({
                       <button
                         type="button"
                         title="立刻让桌面上的桌宠冒出这条提醒气泡"
-                        onClick={() => handleTest(rule.message)}
+                        onClick={() => handleTest(rule.message, rule.petId)}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -460,8 +413,17 @@ export default function RemindersModal({
                     </div>
                   </div>
 
+                  <label className="reminder-target">传话桌宠
+                    <select value={pets.some(p => p.id === rule.petId) ? rule.petId : ''}
+                      onChange={event => updateRule(rule.id, { petId: event.target.value || undefined })}>
+                      <option value="">自动选择</option>
+                      {pets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                    指定桌宠不在时由其他桌宠代班
+                  </label>
                   <input
                     type="text"
+                    aria-label="提醒内容"
                     maxLength={60}
                     value={rule.message}
                     placeholder="输入桌宠要提醒你的话，例如：🍚 该吃午饭啦！"
@@ -479,9 +441,9 @@ export default function RemindersModal({
                     }}
                   />
                 </div>
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -495,15 +457,15 @@ export default function RemindersModal({
             gap: 10,
           }}
         >
-          <span style={{ fontSize: 12, color: savedToast ? '#86efac' : '#94a3b8' }}>
-            {savedToast ? (
+          <span style={{ fontSize: 12, color: savedToast && !dirty ? '#86efac' : '#94a3b8' }}>
+            {savedToast && !dirty ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Check size={14} /> 提醒配置已保存并立即生效！
               </span>
             ) : dirty ? (
-              '有未保存的修改，请点击右侧保存生效'
+              '修改尚未保存'
             ) : (
-              `当前已启用 ${draft.filter((r) => r.enabled).length} 条自定义提醒`
+              `已启用 ${draft.filter((r) => r.enabled).length} 条提醒`
             )}
           </span>
           <div style={{ display: 'flex', gap: 8 }}>

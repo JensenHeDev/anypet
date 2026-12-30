@@ -86,8 +86,8 @@ export class StudioFeed {
       settings: {
         ...stageSettings(state),
         reminders: s.reminders?.map(r => fields(r, ['id', 'enabled', 'kind', 'time', 'weekdaysOnly',
-          'intervalMinutes', 'message'])),
-        ...fields(s, ['autoLaunch', 'lastSeenVersion', 'starPromptDismissed', 'autoDownloadUpdate',
+          'intervalMinutes', 'message', 'petId'])),
+        ...fields(s, ['autoLaunch', 'lastSeenVersion', 'autoDownloadUpdate',
           'lastUpdatePromptVersion', 'lastUpdatePromptAt']),
         lastStowedPetIds: s.lastStowedPetIds?.slice(),
       },

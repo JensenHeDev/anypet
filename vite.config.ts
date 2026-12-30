@@ -5,8 +5,9 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   optimizeDeps: {
-    exclude: ['@imgly/background-removal', 'onnxruntime-web'],
+    exclude: ['onnxruntime-web'],
   },
+  worker: { format: 'es' },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

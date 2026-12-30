@@ -21,8 +21,15 @@ export async function modelCache(write?: Blob | null): Promise<Blob | undefined>
           if (row?.model instanceof Blob && row.model.size === row.size &&
               row.size > 0 && row.size <= maxModelBytes) model = row.model;
         };
-      } else if (write) store.put({ size: write.size, model: write }, modelKey);
-      else store.delete(modelKey);
+      } else {
+        // A single model slot. Clear and put are one transaction, so a quota
+        // failure cannot leave a partially written record behind.
+        store.clear();
+        if (write) {
+          try { store.put({ size: write.size, model: write }, modelKey); }
+          catch (error) { tx.abort(); reject(error); }
+        }
+      }
       tx.oncomplete = () => resolve(model);
       tx.onabort = () => reject(tx.error);
     });

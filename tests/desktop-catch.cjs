@@ -30,7 +30,7 @@ async function run() {
   const { clonedId } = store.duplicatePet(a.id);
   assert.ok(clonedId);
   store.updateSettings({ movementMode: 'ground', petInteractionsEnabled: false, autonomousEnabled: false,
-    soundEnabled: false, reminders: [], lastSeenVersion: version, starPromptDismissed: true });
+    soundEnabled: false, reminders: [], lastSeenVersion: version });
   for (const pet of [a, b]) store.setMemoryOptions(pet.id, { recording: true, invitations: false });
   const layout = new StageLayout(store.recoveryDirectory);
   layout.select(1, false);

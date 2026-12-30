@@ -11,3 +11,20 @@
 .update-modal :focus-visible { outline: 2px solid #ffc6a6; outline-offset: 2px; }
 .update-modal button:enabled:hover { filter: brightness(1.12); }
 .update-modal button:enabled:active { filter: brightness(0.9); }
+
+.release-history { font-size: 13px; color: #d6dfec; }
+.release-history button {
+  display: flex; align-items: center; gap: 7px; color: #ffd1b8;
+  font: inherit; background: transparent; border: 0; cursor: pointer;
+}
+.release-history > button {
+  width: 100%; border-radius: 8px; padding: 9px 12px; font-weight: 600;
+  background: #322624; border: 1px solid #784734;
+}
+.release-history button span:last-child, .release-history header button { margin-left: auto; }
+.release-history header { display: flex; align-items: center; gap: 10px; padding-top: 14px; }
+.release-history header button { min-height: 28px; }
+.release-history time { color: #acb9cc; font-size: 12px; }
+.release-history ul { margin: 4px 0; padding: 0; list-style: none; }
+.release-history li { display: flex; gap: 8px; margin-top: 7px; line-height: 1.55; user-select: text; }
+.release-history li span { flex: none; color: #ffb990; }

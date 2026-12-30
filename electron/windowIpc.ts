@@ -36,7 +36,11 @@ export function registerWindowIpc(
   let studioFeed = new StudioFeed();
   const schedule = new ReminderScheduler();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let publishedFocus: FocusSession | undefined;
+  let publishedTimer: FocusSession | undefined;
+  let revision = 0;
+  let screenLocked = false;
+  let onBattery = false;
+  const snapshot = () => ({ revision, session: publishedTimer });
   let readyStage: BrowserWindow | undefined;
   let picker = 0;
   let pack: { id: string; store: PetStore; win: BrowserWindow; pet: ReturnType<typeof readPack> } | undefined;
@@ -67,7 +71,9 @@ export function registerWindowIpc(
   function stageState(store: PetStore, initial: boolean) {
     const state = store.loadState();
     if (initial || (playing && !playing.valid())) playing = undefined;
-    const payload = { ...(initial ? stageFeed.initial(state) : stageFeed.update(state)), focus: schedule.focus };
+    const visible = screenLocked ? { ...state, pets: [] } : state;
+    const payload = { ...(initial ? stageFeed.initial(visible) : stageFeed.update(visible)),
+      focus: schedule.focus, screenLocked, onBattery };
     const { layout } = host();
     return layout && !store.recovering
       ? { ...payload, stagePositions: layout.forStage(state.pets), stageArea: layout.area } : payload;
@@ -91,17 +97,22 @@ export function registerWindowIpc(
     const now = clock();
     const { delay, bubble } = schedule.check(state, now, endEarly);
     if (delay !== undefined) timer = setTimeout(refreshSchedule, delay);
-    const focus = schedule.focus;
-    const changed = publishedFocus?.endsAt !== focus?.endsAt;
+    const current = schedule.timer;
+    const changed = publishedTimer?.endsAt !== current?.endsAt ||
+      publishedTimer?.pomodoro?.phase !== current?.pomodoro?.phase ||
+      publishedTimer?.pomodoro?.round !== current?.pomodoro?.round;
     if (changed) {
-      publishedFocus = focus;
+      publishedTimer = current;
+      revision++;
+      const { studioWin } = host();
+      if (studioWin && !studioWin.isDestroyed()) studioWin.webContents.send('studio:timer-changed', snapshot());
       focusChanged?.();
     }
     if ((sendState || changed) && stageWin && !stageWin.isDestroyed()) {
       stageWin.webContents.send('state:changed', stageState(store, false));
     }
     if (!state.pets.some(p => p.active && p.imageDataUrl)) startup = undefined;
-    if (!bubble) return;
+    if (!bubble || screenLocked) return;
     store.invitations.cancel();
     if (stageWin && !stageWin.isDestroyed() && stageWin === readyStage) {
       stageWin.webContents.send('stage:bubble', bubble);
@@ -235,11 +246,29 @@ export function registerWindowIpc(
     startup = undefined;
     return { ...stageState(store, true), initialBubble };
   });
+  ipcMain.handle('studio:timer', event => {
+    studio(event);
+    return snapshot();
+  });
+  ipcMain.handle('studio:stop-timer', (event, expected: unknown) => {
+    if (studio(event).store.recovering || !publishedTimer || expected !== revision) return false;
+    refreshSchedule(false, true);
+    return true;
+  });
+  ipcMain.handle('studio:pomodoro', (event, plan: unknown) => {
+    const { store } = studio(event);
+    if (store.recovering || screenLocked || !store.loadState().pets.some(p => p.active && p.imageDataUrl) ||
+        !schedule.startPomodoro(plan, clock())) return false;
+    pending?.finish('focusing');
+    store.invitations.cancel();
+    refreshSchedule();
+    return true;
+  });
   ipcMain.handle('stage:start-focus', (event, minutes: unknown, muted: unknown) => {
     const store = stage(event);
     if (store.recovering) return false;
     const { settings, pets } = store.loadState();
-    if (settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl) ||
+    if (screenLocked || settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl) ||
         !schedule.start(minutes, muted, clock())) return false;
     pending?.finish('focusing');
     store.invitations.cancel();
@@ -431,9 +460,29 @@ export function registerWindowIpc(
   return {
     // A tray callback holds this exact snapshot. A later session can have
     // the same wall deadline after a clock adjustment.
-    get focus() { return publishedFocus; },
+    get focus() { return publishedTimer?.pomodoro?.phase === 'rest' ? undefined : publishedTimer; },
+    get timer() { return publishedTimer; },
+    get screenLocked() { return screenLocked; },
+    setScreenLocked(locked: boolean) {
+      if (screenLocked === locked) return;
+      // Consume any overdue reminders while delivery is still suppressed.
+      if (!locked) refreshSchedule();
+      screenLocked = locked;
+      startup = undefined;
+      if (locked) {
+        pending?.finish('expired');
+        playing = undefined;
+        host().store.invitations.cancel();
+      }
+      refreshSchedule(true);
+    },
+    setBattery(battery: boolean) {
+      if (onBattery === battery) return;
+      onBattery = battery;
+      refreshSchedule(true);
+    },
     endFocus(focus: FocusSession) {
-      if (publishedFocus !== focus || host().store.recovering) return;
+      if (publishedTimer !== focus || host().store.recovering) return;
       refreshSchedule(false, true);
     },
     refreshSchedule,

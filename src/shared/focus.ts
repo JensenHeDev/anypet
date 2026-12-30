@@ -6,9 +6,28 @@ export function validFocusMinutes(value: unknown): value is number {
 }
 
 /** Only the current main process owns this session. Never part of GlobalSettings. */
+export interface PomodoroPlan {
+  work: number;
+  rest: number;
+  rounds: number;
+}
+
+export function validPlan(plan: unknown): plan is PomodoroPlan {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return false;
+  const { work, rest, rounds } = plan as PomodoroPlan;
+  return validFocusMinutes(work) && validFocusMinutes(rest) && rest <= 60 &&
+    Number.isInteger(rounds) && rounds >= 2 && rounds <= 8;
+}
+
 export interface FocusSession {
   endsAt: number;
   muted: boolean;
+  pomodoro?: PomodoroPlan & { phase: 'work' | 'rest'; round: number };
+}
+
+export interface TimerSnapshot {
+  revision: number;
+  session?: FocusSession;
 }
 
 // Coordinates are local to the effective area. Compress the spacing, not the

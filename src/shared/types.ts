@@ -94,6 +94,7 @@ export interface PetProfile {
 export type PetReminderKind = 'daily' | 'interval';
 
 export interface PetReminderRule {
+  petId?: string;
   id: string;
   enabled: boolean;
   kind: PetReminderKind;
@@ -188,13 +189,11 @@ export interface GlobalSettings {
   bubblesEnabled?: boolean;
   /** Custom daily and interval reminder rules */
   reminders?: PetReminderRule[];
-  /** Last app version whose post-update "What's New" dialog has been acknowledged */
+  /** Last installed version whose release history was opened */
   lastSeenVersion?: string;
   /** Automatic update reminder, independent of the installed version's changelog. */
   lastUpdatePromptVersion?: string;
   lastUpdatePromptAt?: number;
-  /** Whether the user has dismissed or clicked the GitHub Star prompt banner */
-  starPromptDismissed?: boolean;
   /** Automatically download new update installers in the background when available */
   autoDownloadUpdate?: boolean;
 }
@@ -246,7 +245,7 @@ export interface AutoImportPayload {
   autoDeploy: boolean;
 }
 
-export type StudioModalTarget = `profile:${string}` | 'update' | 'guide' | 'reminders' | 'whatsnew';
+export type StudioModalTarget = `profile:${string}` | 'update' | 'guide' | 'reminders';
 
 export type MemoryResult = { ok: true; memory: PetMemory } | { ok: false; error: string };
 
@@ -254,6 +253,11 @@ export interface AnyPetBridge {
   recovery: (action: RecoveryAction, id?: string) => Promise<RecoveryInfo>;
   getState: () => Promise<StageState>;
   startFocus: (minutes: number, muted: boolean) => Promise<boolean>;
+  startPomodoro: (plan: import('./focus').PomodoroPlan) => Promise<boolean>;
+  getTimer: () => Promise<import('./focus').TimerSnapshot>;
+  onTimer: (cb: (snapshot: import('./focus').TimerSnapshot) => void) => () => void;
+  stopTimer: (revision: number) => Promise<boolean>;
+  managePets: (ids: string[], action: 'deploy' | 'stow' | 'recall') => Promise<number>;
   onStateChanged: (cb: (state: StageState) => void) => () => void;
   rememberPositions: (positions: StagePosition[]) => Promise<boolean>;
   setStageArea: (area: StageArea) => Promise<boolean>;

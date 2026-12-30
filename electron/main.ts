@@ -1,13 +1,13 @@
 import {
   app,
   BrowserWindow,
-  dialog,
   globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
   net,
   Notification,
+  powerMonitor,
   protocol,
   screen,
   shell,
@@ -19,17 +19,19 @@ import { pathToFileURL } from 'node:url';
 import type {
   AppStatePayload,
   AutoImportPayload,
-  CartoonizeRequest,
   GlobalSettings,
-  PetPackActionResult,
   PetProfile,
+  RecoveryAction,
+  RecoveryInfo,
   StageBubblePayload,
   StudioModalTarget,
   UpdateStatePayload,
 } from '../src/shared/types';
-import { cleanLines, normalizeProgress, packPet, personality, type Progress, type ShareOptions } from '../src/shared/companion';
-import { DEFAULT_AI_CARTOON, PetStore } from './petStore';
-import { cartoonizeWithAi } from './cartoonService';
+import { registerWindowIpc } from './windowIpc';
+import { chooseDisplay, StageLayout, stageBounds } from './stageLayout';
+import { PetStore } from './petStore';
+import { StoreError } from './storeFiles';
+import { handleRecovery } from './recovery';
 import { UpdateService } from './updateService';
 
 protocol.registerSchemesAsPrivileged([
@@ -62,7 +64,8 @@ let stageWin: BrowserWindow | null = null;
 let studioWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
-let lastMouseIgnore: boolean | null = null;
+let runtimeReady = false;
+let stageMouse: 'inactive' | 'forward' | 'capture' | undefined;
 
 function parseImportFromArgv(argv: string[]): AutoImportPayload | null {
   const importArg = argv.find((a) => a.startsWith('--import='));
@@ -96,6 +99,9 @@ function parseImportFromArgv(argv: string[]): AutoImportPayload | null {
 let pendingImport: AutoImportPayload | null = parseImportFromArgv(process.argv);
 
 const petStore = new PetStore();
+let layout: StageLayout;
+let stageDisplay: { id: number; scale: number; bounds: Electron.Rectangle } | undefined;
+let windowIpc: ReturnType<typeof registerWindowIpc>;
 
 let autoDownloadNotifiedVersion: string | null = null;
 
@@ -109,6 +115,7 @@ function broadcastUpdateState(state: UpdateStatePayload): void {
 const updateService = new UpdateService(isDev, broadcastUpdateState);
 
 function maybeAutoDownloadUpdate(state: UpdateStatePayload): void {
+  if (petStore.recovering) return;
   if (!petStore.loadState().settings.autoDownloadUpdate) return;
   if (state.stage !== 'available' || !state.assetName) return;
   void updateService
@@ -145,22 +152,26 @@ function syncAutoLaunch(enabled: boolean): void {
   }
 }
 
-function toggleStowOrRestoreAll(): void {
+function toggleStowOrRestoreAll(expectedActive?: boolean): void {
+  if (petStore.recovering) return;
   const current = petStore.loadState();
-  const hasActive = current.pets.some((p) => p.active);
+  const hasActive = current.pets.some((p) => p.active && p.imageDataUrl);
+  // A tray command retains its label even if the boss key ran while the
+  // menu was open. Only the shortcut itself is an unconditional toggle.
+  if (expectedActive !== undefined && hasActive !== expectedActive) return;
   if (hasActive) {
-    const next = petStore.stowAllPets();
-    broadcastState(next);
+    petStore.stowAllPets();
+    broadcastState();
     return;
   }
-  const { state, restoredIds } = petStore.restoreStowedPets();
-  broadcastState(state);
+  const { restoredIds } = petStore.restoreStowedPets();
+  broadcastState();
   for (const id of restoredIds) {
     stageWin?.webContents.send('stage:spawn-impulse', id);
   }
 }
 
-function getViewUrl(view: 'stage' | 'studio'): string {
+function getViewUrl(view: 'stage' | 'studio' | 'recovery'): string {
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
     return `${process.env.VITE_DEV_SERVER_URL}?view=${view}`;
   }
@@ -225,13 +236,21 @@ function createTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-function broadcastState(state: AppStatePayload): void {
-  if (stageWin && !stageWin.isDestroyed()) {
-    stageWin.webContents.send('state:changed', state);
-  }
-  if (studioWin && !studioWin.isDestroyed()) {
-    studioWin.webContents.send('state:changed', state);
-  }
+// A fully stowed (or locked) stage doesn't need Windows to forward mouse moves.
+// Re-enable hit testing on restore even when the renderer was already ignoring clicks.
+function syncStageMouse(ignore = stageMouse !== 'capture'): void {
+  if (!stageWin || stageWin.isDestroyed() || petStore.recovering) return;
+  const { pets, settings } = petStore.loadState();
+  const mode = windowIpc.focus || settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl)
+    ? 'inactive' : ignore ? 'forward' : 'capture';
+  if (stageMouse === mode) return;
+  stageWin.setIgnoreMouseEvents(mode !== 'capture', { forward: mode === 'forward' });
+  stageMouse = mode;
+}
+
+function broadcastState(): void {
+  syncStageMouse();
+  windowIpc.broadcast();
   rebuildTrayMenu();
 }
 
@@ -243,34 +262,87 @@ function getActiveDisplay(): Electron.Display {
   }
 }
 
-function getStageBounds(): Electron.Rectangle {
-  const display = getActiveDisplay();
-  const { workArea, bounds } = display;
-  // Prevent Windows DWM fullscreen black-screen optimization when taskbar is auto-hidden
-  const height =
-    workArea.width === bounds.width && workArea.height === bounds.height
-      ? Math.max(100, workArea.height - 1)
-      : workArea.height;
-  return {
-    x: workArea.x,
-    y: workArea.y,
-    width: workArea.width,
-    height,
-  };
+function targetDisplay() {
+  const id = layout.choice?.displayId ?? getActiveDisplay().id;
+  const display = chooseDisplay(screen.getAllDisplays(), screen.getPrimaryDisplay(), id);
+  // A disconnected fixed display remains preferred for reconnection. An
+  // ordinary move remembers the last usable screen, including a fallback.
+  if (display && !layout.choice?.pinned) layout.select(display.id, false);
+  return display;
 }
 
-function applyStageBounds(): void {
-  if (!stageWin || stageWin.isDestroyed()) return;
-  stageWin.setBounds(getStageBounds());
+function applyStageBounds(recall = false): void {
+  if (!stageWin || stageWin.isDestroyed() || petStore.recovering) return;
+  const display = targetDisplay();
+  if (!display) return; // Transient zero-sized work areas during desktop reconfiguration.
+  const next = stageBounds(display);
+  const current = stageWin.getBounds();
+  // On fractional DPI Windows can round the native window back to a
+  // slightly different DIP rectangle. Compare requests exactly (including
+  // the auto-hide inset), but tolerate that round trip on unrelated events.
+  const moved = (['x', 'y', 'width', 'height'] as const).some(key =>
+    stageDisplay?.bounds[key] !== next[key] || Math.abs(current[key] - next[key]) > 2);
+  if (moved || stageDisplay?.id !== display.id || stageDisplay.scale !== display.scaleFactor || recall) {
+    syncStageMouse(true);
+    if (moved || recall) stageWin.setBounds(next);
+    stageDisplay = { id: display.id, scale: display.scaleFactor, bounds: next };
+    // Same-size moves and DPI changes do not necessarily fire DOM resize.
+    stageWin.webContents.send(recall ? 'stage:summon' : 'stage:relocated');
+    if (recall) stageWin.showInactive();
+  }
+  rebuildTrayMenu();
+}
+
+function selectStageScreen(displayId: number, pinned: boolean, recall = false) {
+  if (petStore.recovering || (recall && !canSummon())) return;
+  // The tray may have been open when a monitor disappeared.
+  const display = chooseDisplay(screen.getAllDisplays(), screen.getPrimaryDisplay(), displayId);
+  if (!display || (pinned && display.id !== displayId)) return;
+  layout.select(display.id, pinned);
+  applyStageBounds(recall);
+}
+
+// A native menu can stay open across a boss-key press or a focus change.
+function canSummon() {
+  return !petStore.recovering && !windowIpc.focus && stageWin && !stageWin.isDestroyed() &&
+    petStore.loadState().pets.some(p => p.active && p.imageDataUrl);
+}
+
+function screenMenu(active: boolean): Electron.MenuItemConstructorOptions[] {
+  const primary = screen.getPrimaryDisplay();
+  const displays = screen.getAllDisplays();
+  const fixed = layout.choice?.pinned;
+  const offline = fixed && !displays.some(d => d.id === layout.choice?.displayId);
+  const release = fixed ? '（解除固定）' : '';
+  return [
+    { label: '移到光标所在屏' + release, click: () => selectStageScreen(getActiveDisplay().id, false) },
+    {
+      label: '固定到指定屏' + (offline ? '（已断开，暂用主屏）' : ''),
+      submenu: [
+        ...(offline ? [{ label: '已固定的屏幕未连接', type: 'radio' as const, checked: true, enabled: false }] : []),
+        { label: '不固定', type: 'radio', checked: !fixed,
+          click: () => selectStageScreen(stageDisplay?.id ?? primary.id, false) },
+        ...displays.map((d, i): Electron.MenuItemConstructorOptions => ({
+          label: [`屏幕 ${i + 1}`, d.id === primary.id ? '主屏' : '', d.label?.replace(/&/g, '&&'),
+            `${d.bounds.width} × ${d.bounds.height} · ${Math.round(d.scaleFactor * 100)}%`,
+            d.id === stageDisplay?.id ? '当前舞台' : ''].filter(Boolean).join(' · '),
+          type: 'radio', checked: fixed && d.id === layout.choice?.displayId,
+          enabled: d.workArea.width > 0 && d.workArea.height > 0,
+          click: () => selectStageScreen(d.id, true),
+        })),
+      ],
+    },
+    { label: '召回到当前屏' + release, enabled: active,
+      click: () => selectStageScreen(getActiveDisplay().id, false, true) },
+    ...(layout.unsaved ? [{ label: '屏幕、活动区域与位置暂未保存', enabled: false }] : []),
+  ];
 }
 
 function createStageWindow(): void {
-  const stageBounds = getStageBounds();
+  const display = targetDisplay() ?? screen.getPrimaryDisplay();
+  stageDisplay = { id: display.id, scale: display.scaleFactor, bounds: stageBounds(display) };
   stageWin = new BrowserWindow({
-    x: stageBounds.x,
-    y: stageBounds.y,
-    width: stageBounds.width,
-    height: stageBounds.height,
+    ...stageDisplay.bounds,
     show: false,
     transparent: true,
     frame: false,
@@ -289,8 +361,8 @@ function createStageWindow(): void {
 
   stageWin.setAlwaysOnTop(true, 'screen-saver');
   stageWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  stageWin.setIgnoreMouseEvents(true, { forward: true });
-  lastMouseIgnore = true;
+  stageMouse = undefined;
+  syncStageMouse();
 
   stageWin.once('ready-to-show', () => {
     stageWin?.showInactive();
@@ -308,6 +380,7 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
     if (studioWin.isMinimized()) studioWin.restore();
     studioWin.show();
     studioWin.focus();
+    if (petStore.recovering) return;
     if (editPetId) {
       studioWin.webContents.send('studio:edit-pet', editPetId);
     }
@@ -343,15 +416,16 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
     studioWin?.show();
     studioWin?.focus();
   });
+  studioWin.webContents.on?.('did-start-loading', () => windowIpc?.discardPack());
+  studioWin.webContents.on?.('render-process-gone', () => windowIpc?.discardPack());
 
   // A newly opened studio may finish loading before the lazy React view subscribes.
   const profileId = openModal?.startsWith('profile:') ? openModal.slice('profile:'.length) : '';
-  studioWin.loadURL(getViewUrl('studio') + (profileId ? '&profile=' + encodeURIComponent(profileId) : ''));
-  if (editPetId || (openModal && !profileId)) {
+  studioWin.loadURL(getViewUrl(runtimeReady ? 'studio' : 'recovery') +
+    (profileId ? '&profile=' + encodeURIComponent(profileId) : '') +
+    (editPetId ? '&edit=' + encodeURIComponent(editPetId) : ''));
+  if (openModal && !profileId) {
     studioWin.webContents.once('did-finish-load', () => {
-      if (editPetId) {
-        studioWin?.webContents.send('studio:edit-pet', editPetId);
-      }
       if (openModal) {
         studioWin?.webContents.send('studio:open-modal', openModal);
       }
@@ -362,17 +436,32 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
   // process and any ONNX/WASM background-removal memory are released immediately.
   studioWin.on('closed', () => {
     studioWin = null;
+    windowIpc?.releaseStudio();
+    if (!isQuitting && (!runtimeReady || petStore.recovering)) {
+      petStore.closeRecovery();
+      if (!runtimeReady || petStore.recovering) app.quit();
+      else {
+        stageWin?.showInactive();
+        windowIpc.refreshSchedule(true);
+        applyStageBounds();
+      }
+    }
   });
 }
 
 function rebuildTrayMenu(): void {
-  if (!tray) return;
+  if (!tray || petStore.recovering) return;
   const { pets, settings } = petStore.loadState();
-  const activeCount = pets.filter((p) => p.active).length;
-  const mainCount = pets.filter((p) => !p.clonedFrom).length;
+  const activeCount = pets.filter((p) => p.active && p.imageDataUrl).length;
+  const focus = windowIpc.focus;
+  const until = focus && new Date(focus.endsAt).toLocaleTimeString('zh-CN', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const mainCount = pets.filter((p) => !p.clonedFrom && p.imageDataUrl).length;
   const updateState = updateService.getState();
   const hasNewUpdate =
-    updateState.stage === 'available' || updateState.stage === 'downloaded';
+    updateState.stage === 'available' || updateState.stage === 'downloaded' ||
+    updateState.stage === 'verification-pending';
 
   const menu = Menu.buildFromTemplate([
     {
@@ -381,10 +470,37 @@ function rebuildTrayMenu(): void {
     },
     {
       label: '🐾 召唤桌宠归位',
-      enabled: activeCount > 0,
+      enabled: activeCount > 0 && !focus,
       click: () => {
-        stageWin?.webContents.send('stage:summon');
+        if (canSummon()) stageWin?.webContents.send('stage:summon');
       },
+    },
+    ...screenMenu(activeCount > 0 && !focus),
+    {
+      label: '活动区域',
+      submenu: [
+        ...(['work', 'bottom'] as const).map(mode => ({
+          label: mode === 'work' ? '全工作区' : '靠底栏',
+          type: 'radio' as const, checked: layout.area.mode === mode,
+          click: () => {
+            if (petStore.recovering) return;
+            layout.setArea({ mode });
+            broadcastState();
+          },
+        })),
+        {
+          label: '自定义画框…', type: 'radio', checked: layout.area.mode === 'custom',
+          enabled: activeCount > 0 && !settings.lockedClickThrough && !focus,
+          click: () => {
+            if (petStore.recovering || windowIpc.focus || !stageWin || stageWin.isDestroyed()) return;
+            const state = petStore.loadState();
+            if (state.settings.lockedClickThrough || !state.pets.some(p => p.active && p.imageDataUrl)) return;
+            stageWin.focus();
+            stageWin.webContents.send('stage:draw-area');
+            rebuildTrayMenu();
+          },
+        },
+      ],
     },
     {
       label:
@@ -392,20 +508,20 @@ function rebuildTrayMenu(): void {
           ? '📥 一键收纳所有桌宠 (Ctrl+Alt+H)'
           : '🐾 恢复上次桌宠 (Ctrl+Alt+H)',
       enabled: activeCount > 0 || mainCount > 0,
-      click: () => toggleStowOrRestoreAll(),
+      click: () => toggleStowOrRestoreAll(activeCount > 0),
     },
     { type: 'separator' },
+    ...(focus ? [{
+      label: `提前结束专注（到 ${until}${focus.muted ? ' · 本次静音' : ''}）`,
+      click: () => windowIpc.endFocus(focus),
+    }] : []),
     {
       label: '🔒 专注防误触模式（半透明穿透）',
       type: 'checkbox',
       checked: settings.lockedClickThrough,
       click: (item) => {
-        const next = petStore.updateSettings({ lockedClickThrough: item.checked });
-        if (item.checked && stageWin && !stageWin.isDestroyed()) {
-          stageWin.setIgnoreMouseEvents(true, { forward: true });
-          lastMouseIgnore = true;
-        }
-        broadcastState(next);
+        petStore.updateSettings({ lockedClickThrough: item.checked });
+        broadcastState();
       },
     },
     {
@@ -413,8 +529,8 @@ function rebuildTrayMenu(): void {
       type: 'checkbox',
       checked: settings.soundEnabled,
       click: (item) => {
-        const next = petStore.updateSettings({ soundEnabled: item.checked });
-        broadcastState(next);
+        petStore.updateSettings({ soundEnabled: item.checked });
+        broadcastState();
       },
     },
     {
@@ -422,8 +538,8 @@ function rebuildTrayMenu(): void {
       type: 'checkbox',
       checked: settings.petInteractionsEnabled ?? true,
       click: (item) => {
-        const next = petStore.updateSettings({ petInteractionsEnabled: item.checked });
-        broadcastState(next);
+        petStore.updateSettings({ petInteractionsEnabled: item.checked });
+        broadcastState();
       },
     },
     {
@@ -431,8 +547,8 @@ function rebuildTrayMenu(): void {
       type: 'checkbox',
       checked: settings.bubblesEnabled ?? true,
       click: (item) => {
-        const next = petStore.updateSettings({ bubblesEnabled: item.checked });
-        broadcastState(next);
+        petStore.updateSettings({ bubblesEnabled: item.checked });
+        broadcastState();
       },
     },
     {
@@ -440,9 +556,9 @@ function rebuildTrayMenu(): void {
       type: 'checkbox',
       checked: settings.autoLaunch ?? false,
       click: (item) => {
-        const next = petStore.updateSettings({ autoLaunch: item.checked });
+        petStore.updateSettings({ autoLaunch: item.checked });
         syncAutoLaunch(item.checked);
-        broadcastState(next);
+        broadcastState();
       },
     },
     { type: 'separator' },
@@ -490,62 +606,75 @@ function setupTray(): void {
   }
 }
 
-function setupIpc(): void {
-  ipcMain.handle('state:get', () => petStore.loadState());
+function notifyReminder(text: string) {
+  if (!Notification.isSupported()) return;
+  try {
+    const notification = new Notification({
+      title: '万物桌宠 AnyPet 提醒', body: text, icon: createTrayIcon(),
+    });
+    notification.on('click', () => {
+      if (canSummon()) stageWin?.webContents.send('stage:summon');
+    });
+    notification.show();
+  } catch {
+    console.warn('[AnyPet] 无法发送系统提醒');
+  }
+}
 
-  ipcMain.handle('pet:upsert', (_e, pet: PetProfile) => {
-    const { state, isNewOrActivated } = petStore.upsertPet(pet);
-    console.log('[AnyPet] Upserted pet:', pet.id, pet.name, pet.width, pet.height);
-    broadcastState(state);
+function setupIpc(): void {
+  windowIpc = registerWindowIpc(() => ({
+    store: petStore, layout, stageWin, studioWin, areaChanged: rebuildTrayMenu,
+    notify: notifyReminder, imported: broadcastState,
+    focusChanged() { syncStageMouse(true); rebuildTrayMenu(); },
+  }));
+  ipcMain.handle('pet:upsert', (event, pet: PetProfile, expectedCreatedAt?: number) => {
+    windowIpc.requireStudio(event);
+    const { isNewOrActivated } = petStore.upsertPet(pet, expectedCreatedAt);
+    broadcastState();
     if (isNewOrActivated) {
       stageWin?.webContents.send('stage:spawn-impulse', pet.id);
     }
-    return state;
   });
 
-  ipcMain.handle('studio:consume-pending-import', () => {
+  ipcMain.handle('studio:consume-pending-import', event => {
+    windowIpc.requireStudio(event);
     const payload = pendingImport;
     pendingImport = null;
     return payload;
   });
 
   ipcMain.handle('pet:patch', (_e, id: string, partial: Partial<PetProfile>) => {
-    const { state, isNewOrActivated } = petStore.patchPet(id, partial);
-    broadcastState(state);
+    const { isNewOrActivated } = petStore.patchPet(id, partial);
+    broadcastState();
     if (isNewOrActivated) {
       stageWin?.webContents.send('stage:spawn-impulse', id);
     }
-    return state;
   });
 
   ipcMain.handle('pet:delete', (_e, id: string) => {
-    const state = petStore.deletePet(id);
-    broadcastState(state);
-    return state;
+    petStore.deletePet(id);
+    broadcastState();
   });
 
   ipcMain.handle('pet:duplicate', (_e, id: string) => {
-    const { state, clonedId } = petStore.duplicatePet(id);
-    broadcastState(state);
+    const { clonedId } = petStore.duplicatePet(id);
+    broadcastState();
     if (clonedId) {
       stageWin?.webContents.send('stage:spawn-impulse', clonedId);
     }
-    return state;
   });
 
   ipcMain.handle('pet:stow-all', () => {
-    const state = petStore.stowAllPets();
-    broadcastState(state);
-    return state;
+    petStore.stowAllPets();
+    broadcastState();
   });
 
   ipcMain.handle('pet:restore-stowed', () => {
-    const { state, restoredIds } = petStore.restoreStowedPets();
-    broadcastState(state);
+    const { restoredIds } = petStore.restoreStowedPets();
+    broadcastState();
     for (const id of restoredIds) {
       stageWin?.webContents.send('stage:spawn-impulse', id);
     }
-    return state;
   });
 
   ipcMain.handle('studio:profile', (_e, petId: string) => {
@@ -553,153 +682,25 @@ function setupIpc(): void {
     if (pet) openStudioWindow(undefined, `profile:${pet.clonedFrom ?? pet.id}`);
   });
 
-  ipcMain.on('pet:progress', (event, id: string, progress: Progress) => {
-    if (event.sender !== stageWin?.webContents) return;
-    const saved = petStore.saveProgress(id, progress);
-    if (saved && studioWin && !studioWin.isDestroyed()) studioWin.webContents.send('pet:progress', id, saved);
-  });
-
-  ipcMain.handle('pet:export-pack', async (_e, petId: string, options?: ShareOptions): Promise<PetPackActionResult> => {
-    try {
-      const { pets } = petStore.loadState();
-      const found = pets.find((p) => p.id === petId);
-      const target = found?.clonedFrom
-        ? pets.find((p) => p.id === found.clonedFrom) ?? found
-        : found;
-      if (!target) {
-        return { ok: false, error: '未找到要导出的宠物' };
-      }
-      const safeName = (target.name || 'anypet').replace(/[<>:"/\\|?*]/g, '_');
-      const saveOptions: Electron.SaveDialogOptions = {
-        title: `导出宠物包 — ${target.name}`,
-        defaultPath: path.join(app.getPath('desktop'), `${safeName}.anypet`),
-        filters: [{ name: 'AnyPet 宠物分享包', extensions: ['anypet'] }],
-      };
-      const res =
-        studioWin && !studioWin.isDestroyed()
-          ? await dialog.showSaveDialog(studioWin, saveOptions)
-          : await dialog.showSaveDialog(saveOptions);
-      if (res.canceled || !res.filePath) {
-        return { ok: false, canceled: true };
-      }
-
-      const pack = {
-        format: 'anypet-pack',
-        version: 1,
-        exportedAt: Date.now(),
-        pet: packPet(target, options),
-      };
-      fs.writeFileSync(res.filePath, JSON.stringify(pack), 'utf8');
-      return { ok: true, filePath: res.filePath, petName: target.name };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '导出宠物包失败';
-      return { ok: false, error: msg };
-    }
-  });
-
-  ipcMain.handle('pet:import-pack', async (): Promise<PetPackActionResult> => {
-    try {
-      const openOptions: Electron.OpenDialogOptions = {
-        title: '导入 AnyPet 宠物分享包',
-        properties: ['openFile'],
-        filters: [{ name: 'AnyPet 宠物分享包', extensions: ['anypet'] }],
-      };
-      const res =
-        studioWin && !studioWin.isDestroyed()
-          ? await dialog.showOpenDialog(studioWin, openOptions)
-          : await dialog.showOpenDialog(openOptions);
-      if (res.canceled || !res.filePaths[0]) {
-        return { ok: false, canceled: true };
-      }
-
-      const filePath = res.filePaths[0];
-      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
-        format?: string;
-        pet?: Partial<PetProfile>;
-      };
-      const p = raw?.pet;
-      const imageDataUrl = p?.imageDataUrl;
-      if (
-        raw?.format !== 'anypet-pack' ||
-        !p ||
-        typeof imageDataUrl !== 'string' ||
-        !imageDataUrl.startsWith('data:image/')
-      ) {
-        return { ok: false, error: '文件格式无效，请选择有效的 .anypet 宠物包' };
-      }
-
-      const { state, pet } = petStore.importPetProfile({
-        name: (p.name || '导入萌宠').slice(0, 20),
-        imageDataUrl,
-        personality: personality({ personality: p.personality, liveliness: p.liveliness ?? 'normal' }),
-        customLines: cleanLines(p.customLines),
-        progress: p.progress ? normalizeProgress(p.progress) : undefined,
-        originalImageDataUrl:
-          typeof p.originalImageDataUrl === 'string' &&
-          p.originalImageDataUrl.startsWith('data:image/')
-            ? p.originalImageDataUrl
-            : undefined,
-        poses: p.poses && typeof p.poses === 'object' ? p.poses : undefined,
-        width: typeof p.width === 'number' && p.width > 0 ? p.width : 256,
-        height: typeof p.height === 'number' && p.height > 0 ? p.height : 256,
-        scale: typeof p.scale === 'number' ? p.scale : 0.72,
-        liveliness:
-          p.liveliness === 'calm' || p.liveliness === 'hyper' ? p.liveliness : 'normal',
-        outlineEnabled: p.outlineEnabled ?? true,
-        flipOnWalk: p.flipOnWalk ?? true,
-        eyes: p.eyes ?? {
-          enabled: false,
-          centerX: 0.5,
-          centerY: 0.44,
-          spacing: 0.25,
-          eyeSize: 0.068,
-          blushEnabled: true,
-          style: 'cute',
-        },
-      });
-      broadcastState(state);
-      stageWin?.webContents.send('stage:spawn-impulse', pet.id);
-      return { ok: true, filePath, petName: pet.name, state };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '导入宠物包失败';
-      return { ok: false, error: msg };
-    }
-  });
-
   ipcMain.handle('settings:update', (_e, partial: Partial<GlobalSettings>) => {
-    const state = petStore.updateSettings(partial);
+    petStore.updateSettings(partial);
     if (typeof partial.autoLaunch === 'boolean') {
       syncAutoLaunch(partial.autoLaunch);
     }
-    if (state.settings.lockedClickThrough && stageWin && !stageWin.isDestroyed()) {
-      stageWin.setIgnoreMouseEvents(true, { forward: true });
-      lastMouseIgnore = true;
-    }
-    broadcastState(state);
+    broadcastState();
     if (partial.autoDownloadUpdate === true) {
       maybeAutoDownloadUpdate(updateService.getState());
     }
-    return state;
   });
 
   ipcMain.handle('stage:test-bubble', (_e, payload: StageBubblePayload) => {
-    if (stageWin && !stageWin.isDestroyed()) {
+    if (!petStore.recovering && !windowIpc.focus?.muted && stageWin && !stageWin.isDestroyed()) {
       stageWin.webContents.send('stage:bubble', payload);
     }
   });
 
-  ipcMain.handle('ai:cartoonize', async (_e, req: CartoonizeRequest) => {
-    const { settings } = petStore.loadState();
-    return cartoonizeWithAi(req, settings.aiCartoon ?? DEFAULT_AI_CARTOON);
-  });
-
-  ipcMain.on('stage:set-ignore-mouse', (_e, ignore: boolean) => {
-    if (!stageWin || stageWin.isDestroyed()) return;
-    const { settings } = petStore.loadState();
-    const effectiveIgnore = settings.lockedClickThrough ? true : ignore;
-    if (effectiveIgnore === lastMouseIgnore) return;
-    lastMouseIgnore = effectiveIgnore;
-    stageWin.setIgnoreMouseEvents(effectiveIgnore, { forward: true });
+  ipcMain.on('stage:set-ignore-mouse', (event, ignore: boolean) => {
+    if (event.sender === stageWin?.webContents) syncStageMouse(ignore);
   });
 
   ipcMain.handle('studio:open', (_e, editPetId?: string) => {
@@ -732,26 +733,13 @@ function setupIpc(): void {
       await shell.openExternal(url);
     }
   });
-  ipcMain.handle('system:notify', (_e, payload: { title?: string; body?: string }) => {
-    if (!Notification.isSupported()) return;
-    try {
-      const n = new Notification({
-        title: payload?.title || '万物桌宠 AnyPet 提醒',
-        body: payload?.body || '',
-        icon: createTrayIcon(),
-        silent: false,
-      });
-      n.on('click', () => {
-        stageWin?.webContents.send('stage:summon');
-      });
-      n.show();
-    } catch (err) {
-      console.warn('[AnyPet] System notification failed:', err);
-    }
-  });
 }
 
 app.on('second-instance', (_event, commandLine) => {
+  if (!runtimeReady || petStore.recovering) {
+    studioWin?.focus();
+    return;
+  }
   const payload = parseImportFromArgv(commandLine);
   if (payload) {
     if (studioWin && !studioWin.isDestroyed()) {
@@ -765,7 +753,9 @@ app.on('second-instance', (_event, commandLine) => {
 });
 
 app.on('before-quit', () => {
+  windowIpc?.pauseSchedule();
   petStore.flushProgress();
+  if (!petStore.recovering) layout?.flush();
   isQuitting = true;
 });
 
@@ -773,16 +763,22 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
 });
 
-app.whenReady().then(() => {
-  if (!isDev) {
-    registerAppProtocol();
-  }
-  const initialState = petStore.loadState();
+function startRuntime(initialState: AppStatePayload) {
+  runtimeReady = true;
+  layout = new StageLayout(petStore.recoveryDirectory);
   syncAutoLaunch(Boolean(initialState.settings.autoLaunch));
   setupIpc();
   createStageWindow();
   setupTray();
-  openStudioWindow();
+  windowIpc.refreshSchedule();
+  powerMonitor.on('suspend', () => windowIpc.suspendSchedule());
+  powerMonitor.on('resume', () => {
+    // A dock can disappear while asleep without a display-removed event.
+    applyStageBounds();
+    windowIpc.resumeSchedule();
+  });
+  if (studioWin) void studioWin.loadURL(getViewUrl('studio'));
+  else openStudioWindow();
 
   // Global boss key: Ctrl+Alt+H toggles one-click stow / restore
   try {
@@ -800,9 +796,55 @@ app.whenReady().then(() => {
     });
   }, 5000);
 
-  screen.on('display-metrics-changed', applyStageBounds);
-  screen.on('display-added', applyStageBounds);
-  screen.on('display-removed', applyStageBounds);
+  const refreshDisplay = () => applyStageBounds();
+  screen.on('display-metrics-changed', refreshDisplay);
+  screen.on('display-added', refreshDisplay);
+  screen.on('display-removed', refreshDisplay);
+}
+
+app.whenReady().then(() => {
+  if (!isDev) registerAppProtocol();
+  // This is the only bridge enabled on a failed boot. No stage, tray,
+  // update checks, settings sync or automatic saves until a verified load.
+  ipcMain.handle('store:recovery', async (event, action: RecoveryAction, id?: string): Promise<RecoveryInfo> => {
+    if (!studioWin || event.sender !== studioWin.webContents) throw new StoreError('paused');
+    return handleRecovery(petStore, {
+      pause() {
+        windowIpc?.pauseSchedule();
+        stageWin?.hide();
+        tray?.setContextMenu(Menu.buildFromTemplate([
+          { label: '返回存档恢复', click: () => openStudioWindow() },
+          { label: '退出万物桌宠', click: () => app.quit() },
+        ]));
+      },
+      openFolder: dir => shell.openPath(dir),
+      close() {
+        if (!runtimeReady || petStore.recovering) app.quit();
+        else {
+          stageWin?.showInactive();
+          windowIpc.refreshSchedule(true);
+          applyStageBounds();
+        }
+      },
+      resume(state) {
+        if (!runtimeReady) return startRuntime(state);
+        // Destroy old entities before they can submit interactions from a
+        // different generation. The editor also needs a fresh working copy.
+        stageWin?.destroy();
+        createStageWindow();
+        windowIpc.refreshSchedule();
+        rebuildTrayMenu();
+        void studioWin?.loadURL(getViewUrl('studio'));
+      },
+    }, action, id);
+  });
+  let initialState: AppStatePayload;
+  try { initialState = petStore.loadState(); }
+  catch {
+    openStudioWindow();
+    return;
+  }
+  startRuntime(initialState);
 });
 
 app.on('window-all-closed', () => {

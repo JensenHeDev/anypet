@@ -6,7 +6,9 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const assets = path.join(root, 'docs', 'assets');
 const version = require('../package.json').version;
-const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'anypet-docs-'));
+const scratch = fs.mkdtempSync(path.join(root, 'build', 'anypet-docs-'));
+app.setPath('appData', scratch);
+app.setPath('sessionData', scratch);
 app.setPath('userData', scratch);
 app.disableHardwareAcceleration();
 
@@ -42,7 +44,10 @@ async function paint({ version, images, en, poster }, drawToy) {
     drawToy(c, item, true);
     drawToy(c, item, false);
   }
-  function screenshot(img, x, y, w) {
+  function screenshot(img, x, y, w, maxHeight) {
+    const available = w;
+    w = Math.min(w, maxHeight * img.width / img.height);
+    x += (available - w) / 2;
     const h = w * img.height / img.width;
     c.save();
     c.beginPath();
@@ -66,8 +71,8 @@ async function paint({ version, images, en, poster }, drawToy) {
   text('WINDOWS 10 / 11   ·   x64', 139, 100, 15, 350, soft, 600, 'Consolas');
   text(t('万物桌宠', 'AnyPet'), 57, 242, en ? 98 : 80, 535, white, 800);
   text(t('把照片变成 2.5D 果冻桌宠', 'Turn a photo into a 2.5D pet'), 62, 304, en ? 35 : 39, 525, cyan, 700);
-  text(t('六种性格，五级亲密度。', 'Six personalities. Five bond levels.'), 64, 373, 26, 510, white);
-  text(t('右键桌宠，陪它接球、吃零食或躲猫猫。', 'Right-click your pet to pick a toy.'), 64, 413, 25, 520, soft, 400);
+  text(t('给它选个伙伴，一起玩接球。', 'Pick a partner for a game of catch.'), 64, 373, 26, 510, white);
+  text(t('收到朋友的桌宠？先看动作，再选要留什么。', 'Preview a shared pet. Choose what to keep.'), 64, 413, 25, 520, soft, 400);
   ['ball', 'food', 'box'].forEach((kind, i) => toy(kind, 95 + 91 * i, 488, 60));
   text('github.com/JensenHeDev/anypet', 64, 588, 18, 450, soft, 500, 'Consolas');
   if (!poster) return canvas.toDataURL('image/png');
@@ -82,21 +87,21 @@ async function paint({ version, images, en, poster }, drawToy) {
     text(title, x, y, 28, width, orange, 700);
     lines.forEach((line, i) => text(line, x, y + 40 + i * 33, 22, width, soft, 400));
   }
-  section(640, '01  /  PROFILE', t('它会记得你们玩过什么', 'A personality for every pet'));
-  screenshot(profile, 64, 800, 507);
+  section(640, '01  /  PROFILE', t('它会记得你们玩过什么', 'Look back at a week of play'));
+  screenshot(profile, 64, 800, 507, 540);
   paragraph(628, 839, t('从「衣柜」打开「性格与档案」', 'Open 衣柜 → 性格与档案'), t([
-    '黏人、傲娇、调皮、胆小、慵懒、好奇，任选一种。',
-    '旧宠物按活泼度获得初始性格，之后可单独更换。'
+    '开启「记录近期互动」，就能回看最近七天。',
+    '接住才算一次。点「再玩一次」继续玩。'
   ], [
-    'Choose clingy, proud, playful, timid, lazy or curious.',
-    'You can change personality and activity separately.'
+    'Turn on 记录近期互动 to save seven days of play.',
+    'Only catches count. Choose 再玩一次 to play again.'
   ]));
-  paragraph(628, 1001, t('写几句它才会说的话', 'Give your pet a voice'), t([
-    '每行一句，最多 10 句，每句不超过 60 字。',
-    '戳戳、抚摸、抱抱时，它会穿插说出这些台词。'
+  paragraph(628, 1001, t('想让它主动问你吗？', 'Want an invitation?'), t([
+    '再开启「主动邀玩」，它会提起昨天玩过的玩具。',
+    '所有宠物每天合计最多问一次，8 秒不答就收起。'
   ], [
-    'Write up to 10 lines of 60 characters each.',
-    'Your pet mixes them into greetings, pats and hugs.'
+    'Enable 主动邀玩 to hear about yesterday’s games.',
+    'One invite a day across all pets. It lasts 8 seconds.'
   ]));
   paragraph(628, 1163, t('亲密度从初次见面到心有灵犀', 'Build a bond at your own pace'), t([
     '每天首次互动额外加 3 点。每种互动每 30 秒',
@@ -119,7 +124,7 @@ async function paint({ version, images, en, poster }, drawToy) {
   });
 
   section(1370, '02  /  PLAY', t('右键桌宠，选一件玩具', 'Right-click your pet to play'));
-  screenshot(menu, 870, 1515, 346);
+  screenshot(menu, 870, 1515, 346, 575);
   const toys = t([
     ['弹力球', '等它把球传回来，点一下再扔。拖动松手可以瞄准。'],
     ['小零食', '把零食拖到它面前。它会追上去，吃完开心地跳起来。'],
@@ -134,63 +139,64 @@ async function paint({ version, images, en, poster }, drawToy) {
     toy(['ball', 'food', 'box'][i], 102, y + 13, 68);
     paragraph(168, y, title, [line], 682);
   });
-  paragraph(64, 1906, t('抱抱、连跳和连锁碰撞', 'Hugs, hops and chain collisions'), t([
-    '双击连跳，按住约 0.6 秒抱抱。把桌宠用力抛向伙伴，',
-    '还能撞到第三只。右键玩具可收起，换玩具也会收起旧的。'
+  paragraph(64, 1906, t('双宠接球', 'Play catch with a partner'), t([
+    '右键收起玩具，再右键空闲主宠，点「双宠接球」选伙伴。',
+    '接到回传才算一局。第 3 局结束时，两只会一起庆祝。',
+    '点球或拖走任意一只可以中止。'
   ], [
-    'Double-click for two hops or hold for 0.6 seconds for a hug.',
-    'Toss a pet into a group to start a chain reaction.',
-    'Right-click a toy to put it away. Only one toy is active at a time.'
+    'Put away any toy. Right-click an idle pet and choose 双宠接球.',
+    'Pick a partner. The pair celebrates after three round trips.',
+    'Click the ball or drag either pet to stop.'
   ]), 752);
 
   section(2140, '03  /  STUDIO', t('从一张照片到桌面伙伴', 'From your camera roll to the desktop'));
   paragraph(64, 2317, t('用照片做桌宠', 'Create a pet'), t([
-    '粘贴照片后在本机抠图，首次使用需下载模型。',
-    '转卡通会把原照发送给你选择的在线服务。'
+    '智能抠图首次需下载模型，纯色秒抠可离线用。',
+    '在线重绘前请核对图片和接收方，可能收费。'
   ], [
     'Local AI cutout downloads its model on first use.',
-    'Cartoon generation sends a photo to your provider.'
+    'Check the image and provider. Redraw may cost extra.'
   ]));
-  paragraph(664, 2317, t('做成贴纸或四姿态精灵图', 'Make a sticker or four poses'), t([
-    '选贴纸、黏土、日漫或像素风格。静物也能加上',
-    '跟随光标的眼睛。拖动预览里的眼睛调整位置。'
+  paragraph(664, 2317, t('给四姿态桌宠换张睡姿图', 'Replace the sleeping pose'), t([
+    '选中「睡觉」，点「替换此姿态」导入透明 PNG。',
+    '打开「姿态对齐」，把脚底调到待机图的高度。'
   ], [
-    'Try sticker, clay, anime or pixel art. Place animated',
-    'eyes on a mug and watch them follow the cursor.'
+    'Pick 睡觉 → 替换此姿态 and load a transparent PNG.',
+    'Use 姿态对齐 to match the feet to the idle pose.'
   ]), 550);
-  paragraph(64, 2465, t('切换漫游方式', 'Pick a movement mode'), t([
-    '全屏漫游或沿底栏走动。24 条带果冻形变让',
-    '桌宠随拖拽拉伸、落地回弹。快速摇晃会晕。'
+  paragraph(64, 2465, t('让桌宠待在指定区域', 'Choose a play area'), t([
+    '右键打开「活动区域」，选靠底栏或自己画框。',
+    '贴地时沿下边缘走，追球也不会跑出框。'
   ], [
-    'Roam freely or walk along the taskbar. Drag to',
-    'stretch, release to bounce or shake for dizzy eyes.'
+    'Right-click and open 活动区域. Pick a bottom strip',
+    'or draw a box. Even a game of fetch stays inside.'
   ]));
-  paragraph(664, 2465, t('让伙伴们一起玩', 'Put two pets together'), t([
-    '桌宠会跟随、贴贴、同步跳跃，偶尔互相偷袭。',
-    '右键可分别关闭自动打闹、主动问候和碰撞。'
+  paragraph(664, 2465, t('留到下次再修', 'Come back to a draft'), t([
+    '离开前点「保存草稿」，下次从「草稿箱」打开。',
+    '点「保存修改并同步到桌面」才会更新原宠。'
   ], [
-    'Pets follow, cuddle, jump together and play pranks.',
-    'Turn off social play, greetings or collisions separately.'
+    'Pick 保存草稿 and reopen it from 草稿箱 later.',
+    'Use 保存修改并同步到桌面 to update your pet.'
   ]), 550);
-  section(2600, '04  /  DESKTOP', t('忙的时候，按 Ctrl + Alt + H', 'Busy? Press Ctrl + Alt + H'));
-  paragraph(64, 2776, t('一键收纳与提醒', 'Focus and reminders'), t([
-    '按一次收纳，再按一次恢复。开启防误触后，',
-    '鼠标会穿透桌宠。顶栏可设定点或间隔提醒。'
+  section(2600, '04  /  DESKTOP', t('按 Ctrl + Alt + H 收纳或恢复全体', 'Stow or restore all pets with Ctrl + Alt + H'));
+  paragraph(64, 2776, t('右键选择「陪我专注」', 'Focus with your pet'), t([
+    '选 25 分钟、50 分钟或自定义。定时提醒照常，',
+    '也能勾选「本次静音」。托盘里可以提前结束。'
   ], [
-    'Press again to restore your pets. Enable click-through',
-    'to work, or schedule daily and interval reminders.'
+    'Right-click and pick 陪我专注. Mute reminders for',
+    'one session or end it early from the tray.'
   ]));
-  paragraph(664, 2776, t('衣柜分享与版本更新', 'Sharing and updates'), t([
-    '原照、台词和成长记录分别勾选才会导出。',
-    '点击顶栏版本号检查更新，确认后开始安装。'
+  paragraph(664, 2776, t('从托盘选屏和召回', 'Pin pets to a screen'), t([
+    '拔掉固定屏，桌宠会暂回主屏。想重新排队，',
+    '把指针移到目标屏，选「召回到当前屏」。'
   ], [
-    'Originals, dialogue and progress are opt-in on export.',
-    'Click the version to check for updates and install.'
+    'Unplug it and pets return to your main screen.',
+    'Use 召回到当前屏 to regroup on another screen.'
   ]), 550);
   fill(64, 2935, 1152, 1, '#2e485e');
   text('AnyPet  v' + version + '   /   Windows x64', 64, 2997, 21, 501, cyan, 700, 'Consolas');
   c.textAlign = 'right';
-  text(t('个人非商用  ·  保留所有权利', 'Personal non-commercial use  ·  All rights reserved'), 1216, 2997, 20, 635, soft, 400);
+  text(t('MIT 许可  ·  © 2026 JensenHeDev', 'MIT License  ·  © 2026 JensenHeDev'), 1216, 2997, 20, 635, soft, 400);
   return canvas.toDataURL('image/jpeg', 0.95);
 }
 

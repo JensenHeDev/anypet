@@ -1,11 +1,12 @@
 import type {
   AiCartoonProviderId,
-  AiCartoonSettings,
   AiCartoonStyleId,
   CartoonOutputMode,
   CartoonizeRequest,
   CartoonizeResponse,
 } from '../src/shared/types';
+
+import type { AiRequestConfig } from './aiCredentials';
 
 const REQUEST_TIMEOUT_MS = 90_000;
 
@@ -108,29 +109,8 @@ function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } | n
   return { mimeType: match[1], base64: match[2] };
 }
 
-function extractErrorMessage(rawText: string, status: number): string {
-  try {
-    const parsed = JSON.parse(rawText) as {
-      error?: { message?: string; code?: string };
-      message?: string;
-      code?: string;
-    };
-    const msg = parsed?.error?.message || parsed?.message;
-    if (msg) {
-      if (status === 401 || status === 403) {
-        return `API Key 无效或无权限 (${status})：${msg}`;
-      }
-      if (status === 404) {
-        return `模型或接口地址不存在 (${status})：${msg}`;
-      }
-      if (status === 429) {
-        return `请求过于频繁或额度不足 (429)：${msg}`;
-      }
-      return `AI 服务返回错误 (${status})：${msg}`;
-    }
-  } catch {
-    // ignore JSON parse failure
-  }
+// Providers may echo authorization headers and user content in errors.
+function extractErrorMessage(status: number): string {
   if (status === 401 || status === 403) return `API Key 无效或无权限 (${status})`;
   if (status === 404) return `模型或接口地址不存在 (${status})`;
   if (status === 429) return '请求过于频繁或额度已用完 (429)';
@@ -138,13 +118,9 @@ function extractErrorMessage(rawText: string, status: number): string {
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  // Keep the timeout active while the caller reads the response body too.
+  return fetch(url, { ...init, ...(init.method === 'POST' && { redirect: 'error' }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
 async function fetchJsonPost(
@@ -214,7 +190,7 @@ async function callVolcengineArk(
     Authorization: `Bearer ${apiKey}`,
   };
 
-  let res = await fetchJsonPost(endpoint, headers, {
+  const res = await fetchJsonPost(endpoint, headers, {
     model,
     prompt,
     image: req.imageDataUrl,
@@ -222,17 +198,8 @@ async function callVolcengineArk(
     watermark: false,
   });
 
-  // Fallback for Seedream variants that do not accept response_format/watermark flags
-  if (!res.ok && res.status === 400) {
-    res = await fetchJsonPost(endpoint, headers, {
-      model,
-      prompt,
-      image: req.imageDataUrl,
-    });
-  }
-
   if (!res.ok) {
-    return { ok: false, error: extractErrorMessage(res.text, res.status) };
+    return { ok: false, error: extractErrorMessage(res.status) };
   }
 
   const json = JSON.parse(res.text) as unknown;
@@ -280,7 +247,7 @@ async function callDashScope(
   );
 
   if (!res.ok) {
-    return { ok: false, error: extractErrorMessage(res.text, res.status) };
+    return { ok: false, error: extractErrorMessage(res.status) };
   }
 
   const json = JSON.parse(res.text) as {
@@ -418,49 +385,7 @@ async function callGemini(
     };
   }
 
-  if ([400, 404, 405, 501].includes(primaryRes.status)) {
-    const fallbackRes = await fetchJsonPost(
-      `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      {
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: parsed.mimeType,
-                  data: parsed.base64,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseModalities: ['IMAGE', 'TEXT'],
-        },
-      }
-    );
-
-    if (fallbackRes.ok) {
-      const json = JSON.parse(fallbackRes.text) as unknown;
-      const img = extractImageFromGenerateContent(json);
-      if (img) {
-        return { ok: true, imageDataUrl: `data:${img.mimeType};base64,${img.data}` };
-      }
-      return {
-        ok: false,
-        error: 'Gemini 未返回图像结果，可能当前模型不支持生图或触发了安全限制',
-      };
-    }
-
-    return { ok: false, error: extractErrorMessage(fallbackRes.text, fallbackRes.status) };
-  }
-
-  return { ok: false, error: extractErrorMessage(primaryRes.text, primaryRes.status) };
+  return { ok: false, error: extractErrorMessage(primaryRes.status) };
 }
 
 /** 4. OpenAI 兼容接口（硅基流动 / 国内中转站 / gpt-image-1） */
@@ -476,7 +401,19 @@ async function callOpenAiCompat(
   }
   const prompt = buildCartoonPrompt(req.style, false, req.outputMode ?? 'single');
 
-  // Try standard multipart /images/edits first
+  // Select the protocol before sending a photo. Never probe by submitting
+  // a second billable request after the first endpoint rejects a request.
+  if (baseUrl.endsWith('/images/generations') || baseUrl === PROVIDER_DEFAULTS.openai_compat.baseUrl) {
+    const endpoint = baseUrl.endsWith('/images/generations') ? baseUrl : `${baseUrl}/images/generations`;
+    const res = await fetchJsonPost(endpoint, {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    }, { model, prompt, image: req.imageDataUrl, n: 1 });
+    if (!res.ok) return { ok: false, error: extractErrorMessage(res.status) };
+    const imageDataUrl = await extractOpenAiStyleImage(JSON.parse(res.text) as unknown);
+    return imageDataUrl ? { ok: true, imageDataUrl } : { ok: false, error: '兼容接口已响应但未返回图片数据' };
+  }
+
   const editsUrl = baseUrl.endsWith('/images/edits') ? baseUrl : `${baseUrl}/images/edits`;
   const form = new FormData();
   const ext = parsed.mimeType.includes('png') ? 'png' : 'jpg';
@@ -496,36 +433,10 @@ async function callOpenAiCompat(
   if (editRes.ok) {
     const imageDataUrl = await extractOpenAiStyleImage(JSON.parse(editText) as unknown);
     if (imageDataUrl) return { ok: true, imageDataUrl };
+    return { ok: false, error: '兼容接口已响应但未返回图片数据' };
   }
 
-  // Fallback to JSON /images/generations with `image` field (used by many Chinese relays & SiliconFlow)
-  if ([400, 404, 405, 415, 422, 501].includes(editRes.status)) {
-    const genUrl = baseUrl.endsWith('/images/generations')
-      ? baseUrl
-      : `${baseUrl}/images/generations`;
-    const genRes = await fetchJsonPost(
-      genUrl,
-      {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      {
-        model,
-        prompt,
-        image: req.imageDataUrl,
-        n: 1,
-      }
-    );
-
-    if (genRes.ok) {
-      const imageDataUrl = await extractOpenAiStyleImage(JSON.parse(genRes.text) as unknown);
-      if (imageDataUrl) return { ok: true, imageDataUrl };
-      return { ok: false, error: '兼容接口已响应但未返回图片数据' };
-    }
-    return { ok: false, error: extractErrorMessage(genRes.text, genRes.status) };
-  }
-
-  return { ok: false, error: extractErrorMessage(editText, editRes.status) };
+  return { ok: false, error: extractErrorMessage(editRes.status) };
 }
 
 /**
@@ -533,7 +444,7 @@ async function callOpenAiCompat(
  */
 export async function cartoonizeWithAi(
   req: CartoonizeRequest,
-  config: AiCartoonSettings
+  config: AiRequestConfig
 ): Promise<CartoonizeResponse> {
   const apiKey = (config.apiKey || '').trim();
   if (!apiKey) {
@@ -548,22 +459,20 @@ export async function cartoonizeWithAi(
   const baseUrl = (config.baseUrl || defaults.baseUrl).trim().replace(/\/+$/, '');
   const model = (config.model || defaults.model).trim() || defaults.model;
 
+  if (req.confirmed?.provider !== provider || req.confirmed.baseUrl !== baseUrl || req.confirmed.model !== model) {
+    return { ok: false, error: '重绘服务设置已更改，未发送图片。请重新确认。' };
+  }
+
   try {
-    if (provider === 'volcengine') {
-      return await callVolcengineArk(req, apiKey, baseUrl, model);
-    }
-    if (provider === 'dashscope') {
-      return await callDashScope(req, apiKey, baseUrl, model);
-    }
-    if (provider === 'gemini') {
-      return await callGemini(req, apiKey, baseUrl, model);
-    }
-    return await callOpenAiCompat(req, apiKey, baseUrl, model);
+    const send = provider === 'volcengine' ? callVolcengineArk :
+      provider === 'dashscope' ? callDashScope : provider === 'gemini' ? callGemini : callOpenAiCompat;
+    const result = await send(req, apiKey, baseUrl, model);
+    if (result.imageDataUrl?.includes(apiKey)) return { ok: false, error: '服务返回了无效的图片。' };
+    return result;
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      return { ok: false, error: 'AI 生成超时（90秒），请检查网络或代理后重试' };
+    if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+      return { ok: false, error: 'AI 生成超时（90 秒），请先核对服务商的请求记录。' };
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: `网络请求失败：${msg}` };
+    return { ok: false, error: '网络请求失败，请检查接口地址和网络连接。' };
   }
 }

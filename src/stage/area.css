@@ -1,0 +1,66 @@
+.area-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  outline: none;
+  background: rgb(11 15 26 / 24%);
+  user-select: none;
+  touch-action: none;
+}
+.area-sheet { cursor: crosshair; overflow: hidden; position: relative; }
+.area-outline {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #ffad79;
+  outline: 1px solid #311d12;
+  background: rgb(255 171 114 / 9%);
+  box-shadow: 0 0 0 100vmax rgb(9 12 21 / 32%);
+  pointer-events: none;
+}
+.area-outline[data-small=true] { border-style: dashed; border-color: #ffaba9; }
+.area-toolbar, .area-notice {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 32px);
+  box-sizing: border-box;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  background: #151923;
+  color: #f3f4f6;
+  font: 13px/1.5 "Microsoft YaHei UI", sans-serif;
+  border: 1px solid #464d60;
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+}
+.area-notice { top: 16px; z-index: 9000; pointer-events: none; }
+.area-legend { margin-right: 8px; }
+.area-legend span { display: block; color: #c4ccdc; }
+.area-legend span[data-small=true] { color: #ffbaad; }
+.area-toolbar button, .area-options button {
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: #303645;
+  color: #fff;
+  font: inherit;
+  padding: 0 12px;
+  min-height: 44px;
+}
+.area-toolbar button:hover, .area-options button:hover { border-color: #ffb386; }
+.area-toolbar button:focus-visible, .area-options button:focus-visible { outline: 2px solid #fff; }
+.area-toolbar .area-apply, .area-options [aria-pressed=true] {
+  background: #ffab72;
+  color: #32190c;
+  font-weight: 600;
+}
+.area-toolbar button:disabled { opacity: 0.55; cursor: default; }
+.area-options { display: flex; gap: 5px; margin: 6px 0 10px; }
+.area-options button { flex: 1; padding: 4px 2px; font-size: 12px; min-height: 34px; }
+[data-pet-bubble][data-below=true] .bubble-tail { top: -6px; rotate: 180deg; }

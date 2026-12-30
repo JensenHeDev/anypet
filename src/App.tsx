@@ -2,10 +2,15 @@ import React, { Suspense } from 'react';
 
 const StageApp = React.lazy(() => import('./stage/StageApp'));
 const StudioApp = React.lazy(() => import('./studio/StudioApp'));
+const RecoveryDialog = React.lazy(() => import('./studio/RecoveryDialog'));
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view');
+
+  if (view === 'recovery') {
+    return <Suspense fallback={null}><RecoveryDialog /></Suspense>;
+  }
 
   if (view === 'stage') {
     return (

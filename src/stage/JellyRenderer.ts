@@ -1,4 +1,5 @@
 import type { PetPoseKey, PetProfile } from '../shared/types';
+import { fitScale, type Size } from '../shared/stageLayout';
 
 export type PetBehaviorState =
   | 'idle'
@@ -35,7 +36,8 @@ export interface PetRenderPose {
 }
 
 interface CachedSprite {
-  key: string;
+  source: string;
+  outline: boolean;
   canvas: HTMLCanvasElement;
   imgWidth: number;
   imgHeight: number;
@@ -51,6 +53,10 @@ const OUTLINE_PAD = 8;
 
 export class JellyRenderer {
   private cache = new Map<string, Map<string, CachedSprite>>();
+  // On very small screens fit the sprite temporarily, without changing the
+  // wardrobe scale. The studio preview has no workspace constraint.
+  public workspace?: Size;
+  public onSizeChanged?: () => void;
 
   public pruneCache(activeIds: Set<string>): void {
     for (const id of this.cache.keys()) {
@@ -61,20 +67,20 @@ export class JellyRenderer {
   }
 
   private loadSprite(pet: PetProfile, poseKey: string, dataUrl: string): CachedSprite {
-    const key = `${pet.id}|${poseKey}|${pet.outlineEnabled ? '1' : '0'}|${dataUrl.length}|${dataUrl.slice(-32)}`;
     let petMap = this.cache.get(pet.id);
     if (!petMap) {
       petMap = new Map<string, CachedSprite>();
       this.cache.set(pet.id, petMap);
     }
     const existing = petMap.get(poseKey);
-    if (existing && existing.key === key) {
+    if (existing && existing.source === dataUrl && existing.outline === pet.outlineEnabled) {
       return existing;
     }
 
     const canvas = document.createElement('canvas');
     const entry: CachedSprite = {
-      key,
+      source: dataUrl,
+      outline: pet.outlineEnabled,
       canvas,
       imgWidth: Math.max(1, pet.width),
       imgHeight: Math.max(1, pet.height),
@@ -143,6 +149,8 @@ export class JellyRenderer {
       entry.canvasHeight = ch;
       entry.alphaData = alpha;
       entry.ready = true;
+      if (poseKey === 'default' && w * pet.height !== h * pet.width &&
+          this.cache.get(pet.id)?.get('default') === entry) this.onSizeChanged?.();
     };
     img.src = dataUrl;
     return entry;
@@ -188,7 +196,10 @@ export class JellyRenderer {
     if (!pose) return primary;
     const targetKey = this.resolvePoseKey(pose);
     const targetUrl = pet.poses[targetKey];
-    if (!targetUrl) return primary;
+    if (!targetUrl) {
+      return pet.missingImages?.includes(targetKey) && primaryUrl !== pet.imageDataUrl
+        ? this.loadSprite(pet, 'main', pet.imageDataUrl) : primary;
+    }
 
     const targetSprite = this.loadSprite(pet, targetKey, targetUrl);
     return targetSprite.ready ? targetSprite : primary;
@@ -196,10 +207,14 @@ export class JellyRenderer {
 
   public getDisplaySize(pet: PetProfile): { width: number; height: number } {
     const sprite = this.cache.get(pet.id)?.get('default');
-    const w = sprite?.ready ? sprite.imgWidth : pet.width;
-    const h = sprite?.ready ? sprite.imgHeight : pet.height;
+    // A new photo can arrive before the next render loads its sprite. Do not
+    // size the new activity area using the old photo's aspect ratio.
+    const ready = sprite?.ready && sprite.source === (pet.poses?.idle || pet.imageDataUrl);
+    const w = ready ? sprite.imgWidth : pet.width;
+    const h = ready ? sprite.imgHeight : pet.height;
     const baseFit = 180 / Math.max(w, h, 1);
-    const finalScale = baseFit * pet.scale * 1.45;
+    const preferred = baseFit * pet.scale * 1.45;
+    const finalScale = this.workspace ? fitScale(this.workspace, preferred, w, h) : preferred;
     return {
       width: w * finalScale,
       height: h * finalScale,
@@ -287,6 +302,10 @@ export class JellyRenderer {
 
     // 24-strip 2.5D jelly deformation render
     const srcBodyH = sprite.imgHeight;
+    // Facing is shared by all strips. Keep bend in screen space by reflecting
+    // its offset back into the sprite's local coordinates.
+    ctx.save();
+    ctx.scale(facing, 1);
     for (let i = 0; i < SLICES; i++) {
       const u0 = i / SLICES;
       const u1 = (i + 1) / SLICES;
@@ -311,22 +330,19 @@ export class JellyRenderer {
           : topY + u1 * totalH;
       const dh = dyEnd - dy + 0.65; // 0.65px overlap prevents subpixel seams
 
-      ctx.save();
-      ctx.translate(sliceOffsetX, 0);
-      ctx.scale(facing, 1);
       ctx.drawImage(
         sprite.canvas,
         0,
         sy,
         sprite.canvasWidth,
         sh,
-        -dstW * 0.5,
+        facing * sliceOffsetX - dstW * 0.5,
         dy,
         dstW,
         dh
       );
-      ctx.restore();
     }
+    ctx.restore();
 
     // Optional "点睛成精" animated eyes & blush accessory
     if (pet.eyes.enabled) {

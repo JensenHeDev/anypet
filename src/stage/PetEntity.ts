@@ -1,4 +1,5 @@
 import { moodOf, personality } from '../shared/companion';
+import { normalizePosition, petLimits, positionOnStage, type Size, type StagePosition } from '../shared/stageLayout';
 import { Companion } from './Companion';
 import type { Liveliness, MovementMode, PetProfile } from '../shared/types';
 import type { PetBehaviorState, PetRenderPose } from './JellyRenderer';
@@ -46,6 +47,7 @@ export class PetEntity {
 
   private stageWidth: number;
   private groundY: number;
+  private limits: ReturnType<typeof petLimits>;
   private movementMode: MovementMode = 'ground';
 
   // 2D free-roam state
@@ -78,6 +80,7 @@ export class PetEntity {
   private dragVelY = 0;
   private shakeScore = 0;
   private lastDragDir = 0;
+  private outsideDrag = false;
 
   // Head-petting stroke detector
   private lastHoverX = 0;
@@ -100,12 +103,14 @@ export class PetEntity {
     groundY: number,
     initialX?: number,
     dropFromAir = false,
-    movementMode: MovementMode = 'ground'
+    movementMode: MovementMode = 'ground',
+    size: Size = { width: 0, height: 0 }
   ) {
     this.profile = profile;
     this.life = new Companion(profile);
     this.stageWidth = stageWidth;
     this.groundY = groundY;
+    this.limits = petLimits(stageWidth, groundY, size);
     this.movementMode = movementMode;
     this.x = initialX ?? Math.max(120, Math.min(stageWidth - 120, stageWidth * (0.25 + Math.random() * 0.5)));
     if (movementMode === 'roam') {
@@ -132,6 +137,18 @@ export class PetEntity {
       this.state = 'idle';
     }
     this.stateTimer = 1.2 + Math.random() * 2.2;
+    this.constrain();
+  }
+
+  private constrain() {
+    const { side, top, bottom, ceiling } = this.limits;
+    this.x = Math.max(side, Math.min(this.stageWidth - side, this.x));
+    if (this.movementMode === 'roam') {
+      this.y = Math.max(top, Math.min(bottom, this.y));
+    } else {
+      if (this.y < ceiling && this.vy < 0) this.vy = 0;
+      this.y = Math.max(ceiling, Math.min(this.groundY, this.y));
+    }
   }
 
   public setMovementMode(mode: MovementMode): void {
@@ -139,7 +156,7 @@ export class PetEntity {
     this.movementMode = mode;
     this.roamTarget = null;
     if (mode === 'ground') {
-      this.y = Math.max(60, Math.min(this.groundY, this.y - this.hopLift));
+      this.y = Math.max(this.limits.ceiling, Math.min(this.groundY, this.y - this.hopLift));
       this.hopLift = 0;
       this.hopLiftVel = 0;
       if (this.state !== 'dragged' && this.y < this.groundY - 4) {
@@ -149,31 +166,45 @@ export class PetEntity {
     } else {
       this.hopLift = 0;
       this.hopLiftVel = 0;
-      this.y = Math.max(120, Math.min(this.groundY - 12, this.y));
+      this.constrain();
       if (this.state === 'idle' || this.state === 'walk') {
         this.stateTimer = Math.min(this.stateTimer, 1.2);
       }
     }
   }
 
-  public updateStageBounds(stageWidth: number, groundY: number): void {
+  public updateStageBounds(stageWidth: number, groundY: number, size: Size): void {
     const wasGrounded = Math.abs(this.y - this.groundY) < 2;
     this.stageWidth = stageWidth;
     this.groundY = groundY;
-    this.x = Math.max(60, Math.min(stageWidth - 60, this.x));
-    if (this.movementMode === 'roam') {
-      const minY = Math.min(130, Math.max(80, groundY - 20));
-      this.y = Math.max(minY, Math.min(Math.max(minY, groundY - 12), this.y));
-      return;
-    }
-    if (wasGrounded) {
-      this.y = groundY;
-    } else if (this.y > groundY) {
-      this.y = groundY;
-    }
+    this.limits = petLimits(stageWidth, groundY, size);
+    if (wasGrounded && this.movementMode === 'ground') this.y = groundY;
+    this.constrain();
   }
 
-  public triggerSpawnDrop(stageWidth: number): void {
+  public stagePosition(): StagePosition {
+    // A jump or a throw must not turn into a floating ground pet on reload.
+    const y = this.movementMode === 'ground' ? this.groundY : this.y;
+    return normalizePosition(this.profile.id, this.x, y, this.stageWidth, this.groundY);
+  }
+
+  public relocate(
+    width: number, floor: number, size: { width: number; height: number },
+    position = this.stagePosition()
+  ): void {
+    const sleeping = this.state === 'sleep';
+    this.stageWidth = width;
+    this.groundY = floor;
+    this.limits = petLimits(width, floor, size);
+    this.rest();
+    const point = positionOnStage(position, width, floor, size);
+    this.x = point.x;
+    this.y = this.movementMode === 'ground' ? floor : point.y;
+    if (sleeping) this.state = 'sleep';
+  }
+
+  public triggerSpawnDrop(): void {
+    const stageWidth = this.stageWidth;
     this.x = Math.max(120, Math.min(stageWidth - 120, stageWidth * (0.3 + Math.random() * 0.4)));
     this.roamTarget = null;
     if (this.movementMode === 'roam') {
@@ -190,18 +221,21 @@ export class PetEntity {
       this.vy = -80;
     }
     this.state = 'falling';
+    this.constrain();
     this.idleNoInteractTimer = 0;
     soundEffects.playSpawn();
   }
 
-  public summonToCenter(index: number, total: number): void {
+  public summonToCenter(index: number, total: number, size: { width: number; height: number }): void {
     const spread = Math.min(130, this.stageWidth / Math.max(2, total + 1));
     const offset = (index - (total - 1) / 2) * spread;
-    this.x = Math.max(80, Math.min(this.stageWidth - 80, this.stageWidth * 0.5 + offset));
+    const point = positionOnStage({ id: this.profile.id, x: 0.5 + offset / this.stageWidth, y: 0.54 },
+      this.stageWidth, this.groundY, size);
+    this.x = point.x;
     this.roamTarget = null;
     if (this.movementMode === 'roam') {
-      this.y = Math.max(150, Math.min(this.groundY - 30, this.groundY * 0.54));
-      this.hopLift = 105;
+      this.y = point.y;
+      this.hopLift = Math.max(0, Math.min(105, this.y - size.height));
       this.hopLiftVel = 0;
     } else {
       this.y = Math.max(80, this.groundY - 220);
@@ -209,6 +243,7 @@ export class PetEntity {
     this.vx = 0;
     this.vy = 0;
     this.state = 'falling';
+    this.constrain();
     this.idleNoInteractTimer = 0;
   }
 
@@ -237,10 +272,12 @@ export class PetEntity {
     this.sleepParticleTimer = 0.25;
   }
 
-  public celebrate(): void {
+  public celebrate(reducedMotion = false): void {
     this.rest();
     this.state = 'petted';
-    this.pettedTimeout = this.celebration = 0.84;
+    this.pettedTimeout = 0.84;
+    if (reducedMotion) return; // happy pose without the two jumps or initial stretch
+    this.celebration = this.pettedTimeout;
     this.stretch();
   }
 
@@ -263,13 +300,14 @@ export class PetEntity {
     this.lookTarget = null;
     this.roamTarget = null;
     if (this.hopLift > 0) {
-      this.y -= this.hopLift;
+      this.y = Math.max(this.limits.top, this.y - this.hopLift);
       this.hopLift = 0;
       this.hopLiftVel = 0;
     }
     this.hugging = false;
     this.celebration = 0;
     this.state = 'dragged';
+    this.outsideDrag = false;
     this.dragOffsetX = this.x - cursorX;
     this.dragOffsetY = this.y - cursorY;
     this.lastDragX = cursorX;
@@ -288,12 +326,10 @@ export class PetEntity {
     this.hugging = false;
     const prevX = this.x;
     const prevY = this.y;
-    const targetX = Math.max(40, Math.min(this.stageWidth - 40, cursorX + this.dragOffsetX));
-    const maxY = this.movementMode === 'roam' ? this.groundY - 8 : this.groundY + 12;
-    const targetY = Math.max(70, Math.min(maxY, cursorY + this.dragOffsetY));
-
-    this.x = targetX;
-    this.y = targetY;
+    this.x = cursorX + this.dragOffsetX;
+    this.y = cursorY + this.dragOffsetY;
+    this.constrain();
+    this.outsideDrag = cursorX < 0 || cursorX > this.stageWidth || cursorY < 0 || cursorY > this.groundY;
 
     const invDt = 1 / Math.max(0.008, dt);
     const instantVx = Math.max(-1400, Math.min(1400, (this.x - prevX) * invDt));
@@ -313,7 +349,7 @@ export class PetEntity {
   }
 
   public endDrag(particles: ParticleSystem, paused = false): void {
-    if (paused) this.dragVelX = this.dragVelY = 0;
+    if (paused || this.outsideDrag) this.dragVelX = this.dragVelY = 0;
     this.hugging = false;
     if (this.state !== 'dragged') return;
 
@@ -408,10 +444,12 @@ export class PetEntity {
   }
 
   public steerWalkToward(targetX: number, duration = 2.5, targetY?: number): void {
+    const { side, top, bottom } = this.limits;
+    targetX = Math.max(side, Math.min(this.stageWidth - side, targetX));
     this.idleNoInteractTimer = 0;
     this.facing = targetX >= this.x ? 1 : -1;
     if (this.movementMode === 'roam') {
-      const ty = targetY ?? this.y;
+      const ty = Math.max(top, Math.min(bottom, targetY ?? this.y));
       this.roamTarget = { x: targetX, y: ty, isInteraction: true };
       this.roamAngle = Math.atan2(ty - this.y, targetX - this.x);
       this.roamCurveBias = 0;
@@ -639,7 +677,7 @@ export class PetEntity {
     maxY: number
   ): { x: number; y: number } {
     const minX = margin;
-    const maxX = Math.max(minX + 40, this.stageWidth - margin);
+    const maxX = this.stageWidth - margin;
     const maxDist = Math.min(580, Math.max(260, Math.hypot(maxX - minX, maxY - minY) * 0.45));
     const minDist = Math.min(180, maxDist * 0.45);
 
@@ -655,7 +693,7 @@ export class PetEntity {
 
     return {
       x: minX + Math.random() * (maxX - minX),
-      y: minY + Math.random() * Math.max(1, maxY - minY),
+      y: minY + Math.random() * (maxY - minY),
     };
   }
 
@@ -703,9 +741,8 @@ export class PetEntity {
     let stiffness = 240;
     let damping = 12;
 
-    const margin = Math.max(48, petWidth * 0.45);
-    const roamMinY = Math.min(Math.max(petHeight + 24, 110), Math.max(110, this.groundY - 24));
-    const roamMaxY = Math.max(roamMinY + 20, this.groundY - 10);
+    this.limits = petLimits(this.stageWidth, this.groundY, { width: petWidth, height: petHeight });
+    const { side: margin, top: roamMinY, bottom: roamMaxY } = this.limits;
 
     switch (this.state) {
       case 'dragged': {
@@ -1290,6 +1327,7 @@ export class PetEntity {
       }
     }
 
+    this.constrain();
     this.scaleYSpring.step(targetScaleY, stiffness, damping, dt);
     this.bendXSpring.step(targetBendX, 220, 11, dt);
     this.tiltSpring.step(targetTilt, 200, 13, dt);
@@ -1340,11 +1378,11 @@ export class PetEntity {
         ? Math.abs(this.blinkProgress - 0.09) / 0.09
         : 1;
 
-    const renderedY = this.movementMode === 'roam' ? this.y - this.hopLift : this.y;
+    const renderedY = this.movementMode === 'roam' ? Math.max(this.limits.ceiling, this.y - this.hopLift) : this.y;
     const shadowY =
       this.movementMode === 'roam'
         ? this.state === 'dragged'
-          ? this.y + 18
+          ? Math.min(this.groundY, this.y + 18)
           : this.y
         : this.groundY;
 

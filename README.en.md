@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/assets/anypet-social-preview-en.png" alt="AnyPet v1.4.0 with six personalities, five bond levels and three desktop toys" width="100%" />
+<img src="./docs/assets/anypet-social-preview-en.png" alt="AnyPet v1.8.0 with two-pet catch and sharing previews" width="100%" />
 
 <h1>AnyPet (万物桌宠)</h1>
 
@@ -25,11 +25,11 @@
 
 <p>
   <strong>Turn any photo into a 2.5D jelly-physics desktop pet in seconds</strong><br />
-  v1.4.0 · Six personalities · Five bond levels · Three toys · Chain collisions · Local cutout and reminders
+  v1.8.0 · Local drafts · Single-pose replacement · Foot alignment · Focus sessions · Seven days of memories
 </p>
 
 <p>
-  <a href="https://github.com/JensenHeDev/anypet/releases/download/v1.4.0/AnyPet-Setup-1.4.0.exe"><strong>⬇️ Download v1.4.0 for Windows x64</strong></a>
+  <a href="./docs/releases/v1.8.0.md#english"><strong>v1.8.0 · Windows x64 · Release notes</strong></a>
   &nbsp;·&nbsp;
   <a href="#full-feature-overview"><strong>🖼️ Full Feature Poster</strong></a>
   &nbsp;·&nbsp;
@@ -42,24 +42,54 @@
 
 ---
 
-## Play with your pet in v1.4.0
+## Play catch with two pets in v1.8.0
+
+Put two pets on the desktop and wait for both to be idle. Right-click one, choose **双宠接球** and pick a partner. Clones sit this one out. A round counts when the first pet catches the return pass. Click the ball or drag either pet to stop. Only one toy can be active, so right-click any existing toy to put it away first.
+
+**The pair celebrates once, after round three.** Renaming a pet or switching who starts keeps the same total. Only the starter gets a catch. The local tally survives turning off or clearing seven-day memories. Deleting either pet clears the pair’s tally.
+
+Open **衣柜 → 导入宠物包** to preview a friend's `.anypet` file. Confirm to add just the name and appearance to your wardrobe, or choose extras such as dialogue, the original photo or immediate desktop placement.
+
+## Change just the sleeping pose
+
+Open **衣柜 → 编辑** for a pet with four poses. Select the **睡觉** thumbnail on the left, then **替换此姿态**. Drop in a static PNG with transparency. Compare the two images and choose **确认替换**. The **试看** buttons on the right control the preview. Your original photo and the idle, walking and happy poses stay intact.
+
+**Line up the feet.** Open **姿态对齐**, enable **与待机叠图** and select **对齐待机脚底**. If the top gets clipped, reduce the size first. Confirm and preview a few actions. Guides and overlays stay out of the finished image.
+
+**Pick up where you left off.** Choose **保存草稿** before leaving. Reopen it via **草稿箱 → 继续编辑** to restore the crop, eyes and foot alignment. Each draft can use up to 48 MiB. Check its size, update it, save a copy or delete it separately. Only **保存修改并同步到桌面** changes the existing pet. Drafts may contain private photos and survive pet deletion and wardrobe recovery.
+
+All these steps work offline. AI cutout shows separate runtime and model statuses. Once the model is cached, you can use it offline too. If a download stops, keep brushing or use **纯色秒抠** on the source photo. Online redraw shows the recipient and image before sending one request per confirmation.
+
+### Choose where your pets stay
+
+**Keep pets on a second monitor.** Select **固定到指定屏** in the tray. When you disconnect the monitor, all pets move to the primary display until the same monitor returns. To find the group, move the pointer to your preferred screen and select **召回到当前屏** in the tray. This unpins the group and lines everyone up together.
+
+**Give them room to play.** Right-click a pet or use the tray and choose **活动区域 → 自定义画框**. Drag or click two opposite corners, then select **应用区域**. The full work area and a strip along the bottom are also available. Choose roaming or walking separately. Walkers follow the lower edge of your chosen area.
+
+**Work quietly.** Right-click a pet and choose **陪我专注** for 25, 50 or a custom 1–480 whole minutes. Pets rest in the lower right corner and clicks pass through. Reminders stay on unless you check **本次静音**, which also silences the end alert. End early from the tray. Stowing the group keeps the timer running. Overdue interval and focus alerts are skipped when pets return.
+
+### Pick up yesterday’s game
+
+Open **衣柜 → 性格与档案 → 共同回忆** and enable **记录近期互动**. Catch three balls today and tomorrow the profile will show all three catches under yesterday. Expand the last seven days or choose **再玩一次** to play again. Completed games still count at maximum bond. Missed catches, cancelled games and placing a toy alone add nothing.
+
+To let your pet ask to play, also enable **主动邀玩**. After at least 90 seconds of uptime, an idle pet may mention a toy it played with yesterday. **All pets share one invitation per local day.** Choose **先不了** or wait eight seconds and it will stay quiet for the day. Both options start off. Turning off recording also disables invitations. Press **Ctrl+Alt+H** to put all pets away or bring them back.
 
 Right-click your pet and choose **弹力球** to play fetch. Click the returned ball to throw it again or drag and release to aim. Choose **纸箱** to watch your pet hide, then click the box to coax it out. In **衣柜 → 性格与档案**, give your pet a personality and enter one catchphrase per line.
 
 <p align="center">
-  <img src="./docs/assets/v1.4.0-profile.png" width="57%" alt="Pet profile showing the bond meter, interaction counts, six personalities and custom dialogue" />
-  <img src="./docs/assets/v1.4.0-play.png" width="36%" alt="Right-click menu with the ball, snack, box and interaction settings" />
+  <img src="./docs/assets/v1.8.0-profile.png" width="57%" alt="Full-bond pet profile showing today's first box game and yesterday's three catches" />
+  <img src="./docs/assets/v1.8.0-play.png" width="36%" alt="Right-click menu with the ball, snack, box and interaction settings" />
 </p>
 
-[Release notes](./docs/releases/v1.4.0.md#english) · [GitHub Release and checksums](https://github.com/JensenHeDev/anypet/releases/tag/v1.4.0)
+[Release notes](./docs/releases/v1.8.0.md#english) · [Latest published version and checksums](https://github.com/JensenHeDev/anypet/releases/latest)
 
 ## Full Feature Overview
 
 <div align="center">
   <a href="./docs/assets/anypet-promo-poster-en.jpg">
-    <img src="./docs/assets/anypet-promo-poster-en.jpg" alt="AnyPet v1.4.0 guide to profiles, toys, Studio and desktop shortcuts" width="92%" />
+    <img src="./docs/assets/anypet-promo-poster-en.jpg" alt="AnyPet v1.8.0 guide to profiles, toys, Studio and desktop shortcuts" width="92%" />
   </a>
-  <p><sub>Open the full-size v1.4.0 poster for pet profiles, toys and desktop shortcuts.</sub></p>
+  <p><sub>Open the full-size v1.8.0 poster for pet profiles, toys and desktop shortcuts.</sub></p>
 </div>
 
 ---
@@ -68,13 +98,13 @@ Right-click your pet and choose **弹力球** to play fetch. Click the returned 
 
 - **Personalities and bonding.** Open 性格与档案 from the pet menu or wardrobe. Choose clingy, proud, playful, timid, lazy or curious. Enter up to 10 lines of 60 characters each, then choose 保存档案 to save. Existing pets start with a personality based on their activity setting. Progress stays on the device and never decays. Temporary clones earn no points.
 - **Desktop toys.** Choose a ball, snack or cardboard box under 陪它玩. Drag a toy to move it, click the ball to throw it again, or right-click the toy to put it away. Only one toy is active at a time. Double-click a pet to hop twice, hold for a hug, or toss it toward another pet for chain collisions.
-- **Sharing controls.** The displayed image, poses, personality and appearance travel with the pet. The original photo, custom lines and progress are opt-in. Check the visible image itself for private information before sharing.
+- **Sharing controls.** The displayed image, poses, personality and appearance travel with the pet. The original photo, custom lines and progress are opt-in. Progress includes its existing dates and scoring times. Seven-day history, pair totals, milestones and invitation settings stay private. Check the visible image itself before sharing.
 
 - **🖼️ Local cutout** — Drop a photo, upload a file or paste a screenshot with `Ctrl+V`. AI background removal runs on your device and downloads the model on first use or after a cache reset. Solid-color removal and the eraser and restore brushes work offline.
-- **🎬 AI 4-Pose Sprite Sheets & 4 Art Styles**: One-click redraw into a **2×2 four-pose sprite sheet (Idle / Walk / Sleep / Happy)** or single die-cut sticker across **Chibi Sticker, 3D Clay Toy, Moe Anime, and 16-bit Pixel Sprite**. Supports **Gemini, OpenAI-compatible, Volcengine (Doubao Seedream), and DashScope (Qwen)**.
-  - **Source photo** — Each redraw sends the original photo to the provider you configure. The provider may charge for generation.
+- **🎬 Online redraw** — Generate a **2×2 four-pose sprite sheet (Idle / Walk / Sleep / Happy)** or single die-cut sticker in **Chibi Sticker, 3D Clay Toy, Moe Anime, or 16-bit Pixel Sprite** style. Supports **Gemini, OpenAI-compatible, Volcengine (Doubao Seedream), and DashScope (Qwen)**.
+  - **Before you send** — Check the provider, destination, model and image. Each redraw sends a copy of the original including its background, or the main image if an older pet lacks an original, along with a style prompt. The provider may charge you. Check billing after a timeout or disconnect.
   - **Zero-Cost Session Cache**: Switching back to previously generated styles in the same session is instant and incurs $0 extra API cost.
-- **🍮 2.5D Jelly Physics Engine**: 24 horizontal slice warps + three 1D damped springs deliver tactile stretch, fling, bounce, squash, and breathing animations. Supports both **Full-Screen Free Roam** and **Taskbar Walk** modes.
+- **🍮 2.5D jelly physics.** Damped springs and 24 horizontal slices animate stretches, bounces and breathing. Drop a pet outside the play area and it returns to the nearest edge. Toys stay in bounds too.
 - **💬 Speech bubbles and reminders** — Set daily, weekday-only or interval reminders. With a pet on the desktop, AnyPet checks every second, prioritizes reminder bubbles and requests a Windows notification. Sound and notifications depend on your settings. Stowing all pets pauses reminders.
 - **👀 Living Eyes & Micro-Expressions**: Bring inanimate objects (mugs, plushies, figurines) to life with cursor-tracking animated eyes and rosy cheeks — happy `^ ^`, sleepy `u u`, dizzy `@ @`, angry brows, and bonked `> <`, paired with lightweight particles and zero-asset Web Audio synth SFX.
 - **⚔️ Group play** — Two or more available pets can follow one another, play together, jump in sync, cuddle or spring an ambush. Automatic play skips pets that are asleep or busy with a toy. Right-click a pet to start an ambush or create a clone.
@@ -88,15 +118,15 @@ Right-click your pet and choose **弹力球** to play fetch. Click the returned 
 ### 1. Installation
 
 #### Option A: Windows Installer (Recommended)
-[Download AnyPet-Setup-1.4.0.exe](https://github.com/JensenHeDev/anypet/releases/download/v1.4.0/AnyPet-Setup-1.4.0.exe) for Windows 10/11 x64. Only the installer is needed. This build is unsigned. Compare its SHA-256 digest with the [published checksums](https://github.com/JensenHeDev/anypet/releases/tag/v1.4.0).
+**[Download AnyPet-Setup-1.8.0.exe for Windows x64](https://github.com/JensenHeDev/anypet/releases/download/v1.8.0/AnyPet-Setup-1.8.0.exe)** · [SHA256SUMS.txt](https://github.com/JensenHeDev/anypet/releases/download/v1.8.0/SHA256SUMS.txt) · [Technical documentation](./docs/README.md). The installer is unsigned. Exit and back up your data first. When upgrading from v1.4.0 or earlier, [check the hash manually](./docs/releases/v1.8.0.md#english).
 
-| Current version | Upgrade steps |
-|---|---|
-| v1.3.1 | The app checks about five seconds after startup. Background downloads (自动下载更新) are off by default. Click the version number, then 检查更新 and 立即下载更新, or open the notification if background downloads are enabled. Choose 立即安装并重启 to confirm either way. |
-| v1.3.0 | The app checks at startup. Open the version panel to download and install. If the GitHub API returns a 403 rate limit, retry later or use the installer above. |
-| Earlier releases or failed checks | Exit AnyPet from the tray and run the installer above in the existing installation location. |
+Since v1.4.1, the updater checks GitHub's official SHA-256 list after download, on cache reuse and before installation, including mirror downloads. If the list is unavailable, keep the file and select **重试校验** when online. A mismatch requires a fresh download.
 
-To make a backup, exit AnyPet from the tray and copy `%APPDATA%\anypet-desktop\anypet-data`. The Windows releases of v1.3.1 and v1.4.0 use this same folder. Keep it private as it may contain original photos and API settings. After restarting, check the version number and wardrobe.
+Replace or clear a key in **API 设置**. If Windows protection is unavailable, choose **仅本次使用** for this session. An unsuccessful migration can leave an old key in plain text. Retry once protection is available or clear the old key. Keep the data folder private.
+
+Open **衣柜 → 本机快照与恢复** to manage the last two valid local snapshots or recover damaged memories separately. Snapshots can include private photos, dialogue and memories. They exclude AI settings and credentials. **清除回忆** clears this pet's memories from live data and valid local snapshots while preserving bond, lifetime counts and switches. Handle external backups, old folders and quarantined files separately.
+
+To make a backup, exit AnyPet from the tray and copy `%APPDATA%\anypet-desktop\anypet-data`. Windows builds from v1.3.1 through v1.8.0 use this same folder. Keep it private as it may contain original photos, drafts and API settings. After restarting, check the version number and wardrobe.
 
 #### Option B: Build from Source
 Use Windows 10/11 x64 and **Node.js 22.12.0 or later**. The locked versions of `@electron/rebuild` and `node-abi` require this minimum. This release was built with Node.js 22.23.1.
@@ -123,6 +153,10 @@ After installing dependencies, you can also launch with `start-anypet.bat` or `�
 2. Choose **AI 智能抠图** for local background removal or **纯色秒抠** for solid-color removal. Refine the edges with the eraser and restore brushes. Optional cartoon generation sends your photo to your configured provider. For objects, enable **点睛成精小眼睛** and drag the eyes in the preview.
 3. Choose **唤醒并投放到桌面！** to place the pet on your desktop. Open **衣柜** to edit its profile, import an `.anypet` file or export a pet.
 
+Choose **导入宠物包** in the wardrobe to preview the main image, poses and available extras in a v1 file. Confirming adds a new pet with its name and appearance, even if a pet already has that name. Personality and activity level, the original photo, dialogue, progress and immediate desktop placement are optional. Canceling saves nothing. Partnerships, memories and invitations stay on the source device.
+
+Packages can be up to 48 MiB and support static PNG, JPEG and the two built-in vector sprites. Each image can be up to 16 MiB and 4096 pixels per side (8192 for the original). All images together must fit within 32 MiB and 40 million pixels. Resize large images or omit the original if the package exceeds these limits.
+
 ### 3. Desktop Interactions & Shortcuts
 
 | Action | Effect |
@@ -139,7 +173,7 @@ After installing dependencies, you can also launch with `start-anypet.bat` or `�
 | **Right-click pet** | Tune scale/liveliness, toggle eyes/outline/roam/interactions, **⚡ Ambush now**, clone, edit, stow |
 | **Global Boss Key `Ctrl+Alt+H`** | Instantly stow all pets from any app; press again to restore your exact lineup |
 | **Top-bar Reminders** | Configure playful bubbles, daily fixed reminders & interval loop reminders |
-| **System Tray Menu** | Open Studio, stow/restore, click-through lock, auto-launch, guide, changelog & updates |
+| **System Tray Menu** | Select a monitor, recall pets, change the play area, end focus early, open Studio, stow/restore, toggle click-through or auto-launch, view the guide, changelog and updates |
 
 The first interaction each day earns three extra points. Each activity can earn one point every 30 seconds. The five bond levels start at 0, 15, 35, 65 and 100 points. [See the unlocks and toy rules](./docs/releases/v1.4.0.md#bond-levels-and-controls).
 
@@ -158,20 +192,22 @@ Run PowerShell in the installation folder and replace the example photo path. Om
 
 Run `npm test` for behavior and physics tests and `npm run test:desktop` for isolated offscreen Electron checks.
 
-For each release, update the package version, lockfile, built-in changelog, bilingual documentation and screenshots. Put `v<version>-profile.png` and `v<version>-play.png` in `docs/assets/`. Run `npm run icon:gen` followed by `npx --no-install electron scripts/render-docs.cjs` to rebuild both localized headers and posters using the package version.
+In a clean checkout run `npm ci`, `npm test` and `npm run test:desktop`. Set `ANYPET_DOC_SHOTS=1` for the desktop test to capture the versioned profile and play menu. Run `npm run docs:render` for both localized headers and posters. Keep the lockfile, changelog, release notes and planned tag in sync.
 
-Build with `npm run dist`, tag the tested commit and create a draft GitHub Release. Attach `AnyPet-Setup-<version>.exe`, its `.exe.blockmap` and `SHA256SUMS.txt`. Publish as **Latest** after checking the assets. Verify discovery and download from an older client. Pushing a tag alone does not publish a release.
+`npm run dist` checks renderer types and version metadata, builds the x64 app and writes the installer, blockmap and `SHA256SUMS.txt` under `release/v<version>/`. Run `npm run release:verify` to compare them again. These commands are local. After an authorized upload to a publicly readable test release, run `npm run release:readback -- v1.8.0` to compare all three official assets with the local candidate. Verify upgrades on Windows and test older clients before marking it Latest.
 
 ## Architecture
+
+[Technical index and release checks](./docs/README.md) · [Architecture and storage](./docs/README.md#architecture-and-storage)
 
 Built with **Electron 33 + React 18 + TypeScript + Vite** using a dual-window transparent stage architecture:
 
 - **Companions and toys.** `Companion.ts` handles mood, gestures and dialogue. `ToyManager.ts` handles fetch, snacks and hide-and-seek. `ThrowCollisions.ts` tracks deliberate throws and chain reactions. `CompanionDialog.tsx` displays profiles and sharing choices.
-- **Group play and reminders.** `PetInteractionManager.ts` coordinates follow, play, synchronized jumps, ambushes, cuddles and pranks. `StageApp.tsx` handles input, rendering, speech and reminders.
+- **Group play and reminders.** `PetInteractionManager.ts` coordinates group play. `StageApp.tsx` handles input, rendering and speech. The main process uses `reminderScheduler.ts` for daily, interval and focus alerts. It checks the display and deadlines again on wake. Monitor choice, play area and relative positions stay in the local `stage-layout.json`, outside wardrobe snapshots and shared pets.
 - **2.5D Jelly Deformation (`JellyRenderer` + `PetEntity`)**: Three independent `Spring1D` damped springs (`scaleYSpring` with volume-preserving `scaleX = 1 / sqrt(scaleY)`, `bendXSpring`, `tiltSpring`) rendered across **24 horizontal slices** with alpha-channel inverse hit-testing.
 - **Transparent stage** — Pixel-level hit tests control click-through. The renderer tracks pets, toys and particles in `prevDirtyRects` and `nextDirtyRects` to clear only affected areas on most frames. It caps pixel density at 1.5 and targets up to 20 FPS at rest or 45 FPS during activity.
 - **Local AI and storage** — AnyPet loads the bundled ONNX Runtime WASM via `app://` and downloads model weights on first use. Pet metadata, multi-pose sprites and original photos are stored separately under `userData/anypet-data/`. The app batches bond and activity updates into `progress.json`.
-- **Updates.** `updateService.ts` checks GitHub Releases and falls back to the web page and mirrors. Installation requires confirmation. Studio uses `lastSeenVersion` and the bundled `changelog.ts` to show updates since the previous version.
+- **Updates.** `updateService.ts` checks GitHub Releases and falls back to the web page and mirrors. The updater checks the official SHA-256 list after download, on cache reuse and before installation. Installation requires confirmation. Studio uses `lastSeenVersion` and the bundled `changelog.ts` to show updates since the previous version.
 
 ---
 

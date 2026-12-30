@@ -1,11 +1,3 @@
-declare module 'onnxruntime-web' {
-  export const env: {
-    wasm: {
-      wasmPaths?: string | Record<string, string>;
-      numThreads?: number;
-      proxy?: boolean;
-    };
-    debug?: boolean;
-    logLevel?: string;
-  };
+declare module 'onnxruntime-web/wasm' {
+  export * from 'onnxruntime-common';
 }

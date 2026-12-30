@@ -78,6 +78,10 @@ export default function UpdateModal({
     }
   };
 
+  const verifying = updateState.stage === 'verifying';
+  const pending = updateState.stage === 'verification-pending';
+  const busy = verifying || updateState.stage === 'checking' ||
+    updateState.stage === 'downloading' || updateState.stage === 'installing';
   const percent = Math.max(0, Math.min(100, updateState.percent ?? 0));
   const etaText = formatEta(
     updateState.totalBytes,
@@ -103,6 +107,8 @@ export default function UpdateModal({
       }}
     >
       <div
+        role="dialog"
+        aria-label="关于与更新"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(540px, 100%)',
@@ -211,11 +217,7 @@ export default function UpdateModal({
 
               <button
                 type="button"
-                disabled={
-                  updateState.stage === 'checking' ||
-                  updateState.stage === 'downloading' ||
-                  updateState.stage === 'installing'
-                }
+                disabled={busy}
                 onClick={() => void window.anypet.checkForUpdates()}
                 style={{
                   display: 'inline-flex',
@@ -228,18 +230,8 @@ export default function UpdateModal({
                   color: '#e2e8f0',
                   fontSize: 12,
                   fontWeight: 600,
-                  cursor:
-                    updateState.stage === 'checking' ||
-                    updateState.stage === 'downloading' ||
-                    updateState.stage === 'installing'
-                      ? 'not-allowed'
-                      : 'pointer',
-                  opacity:
-                    updateState.stage === 'checking' ||
-                    updateState.stage === 'downloading' ||
-                    updateState.stage === 'installing'
-                      ? 0.55
-                      : 1,
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                  opacity: busy ? 0.55 : 1,
                 }}
               >
                 <RefreshCw size={13} />
@@ -430,7 +422,8 @@ export default function UpdateModal({
             </div>
           )}
 
-          {(updateState.stage === 'available' ||
+          {(updateState.stage === 'available' || verifying || pending ||
+            (updateState.stage === 'error' && updateState.assetName) ||
             updateState.stage === 'downloading' ||
             updateState.stage === 'downloaded' ||
             updateState.stage === 'installing') && (
@@ -475,7 +468,7 @@ export default function UpdateModal({
                     }}
                   >
                     <ExternalLink size={12} />
-                    GitHub 发布页
+                    GitHub 官方发布页
                   </button>
                 )}
               </div>
@@ -505,7 +498,7 @@ export default function UpdateModal({
           )}
 
           {/* Download Progress Bar */}
-          {(updateState.stage === 'downloading' || updateState.stage === 'downloaded') && (
+          {(verifying || updateState.stage === 'downloading' || updateState.stage === 'downloaded') && (
             <div
               style={{
                 padding: '12px 14px',
@@ -518,9 +511,10 @@ export default function UpdateModal({
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-                <span style={{ fontWeight: 700, color: '#f8fafc' }}>
-                  {updateState.stage === 'downloaded'
-                    ? '✅ 安装包下载完成'
+                <span role="status" style={{ fontWeight: 700, color: '#f8fafc' }}>
+                  {verifying ? '正在校验安装包 SHA-256…'
+                    : updateState.stage === 'downloaded'
+                    ? '安装包 SHA-256 校验通过'
                     : `正在下载 ${updateState.assetName || '安装包'}...`}
                 </span>
                 <span style={{ fontWeight: 700, color: '#ffb18c' }}>
@@ -562,13 +556,14 @@ export default function UpdateModal({
                 }}
               >
                 <span>
-                  {formatBytes(updateState.transferredBytes)} / {formatBytes(updateState.totalBytes)}
+                  {verifying ? '正在与 GitHub 官方清单比对' :
+                    formatBytes(updateState.transferredBytes) + ' / ' + formatBytes(updateState.totalBytes)}
                 </span>
                 <span>
-                  {updateState.stage === 'downloading' && updateState.bytesPerSecond
+                  {verifying ? '' : updateState.stage === 'downloading' && updateState.bytesPerSecond
                     ? `${formatBytes(updateState.bytesPerSecond)}/s${etaText ? ` · ${etaText}` : ''}`
                     : updateState.stage === 'downloaded'
-                    ? '点击「立即安装并重启」开始升级'
+                    ? '安装前会再次校验'
                     : '正在连接下载节点...'}
                 </span>
               </div>
@@ -608,7 +603,7 @@ export default function UpdateModal({
               }}
             >
               <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span style={{ userSelect: 'text', cursor: 'text' }}>{updateState.error}</span>
+              <span role="alert" style={{ userSelect: 'text', cursor: 'text' }}>{updateState.error}</span>
             </div>
           )}
 
@@ -691,7 +686,7 @@ export default function UpdateModal({
         >
           <button
             type="button"
-            disabled={updateState.stage === 'checking' || updateState.stage === 'downloading' || updateState.stage === 'installing'}
+            disabled={busy}
             onClick={() => void window.anypet.checkForUpdates()}
             style={{
               display: 'inline-flex',
@@ -703,18 +698,8 @@ export default function UpdateModal({
               background: 'rgba(255,255,255,0.05)',
               color: '#cbd5e1',
               fontSize: 12,
-              cursor:
-                updateState.stage === 'checking' ||
-                updateState.stage === 'downloading' ||
-                updateState.stage === 'installing'
-                  ? 'not-allowed'
-                  : 'pointer',
-              opacity:
-                updateState.stage === 'checking' ||
-                updateState.stage === 'downloading' ||
-                updateState.stage === 'installing'
-                  ? 0.5
-                  : 1,
+              cursor: busy ? 'not-allowed' : 'pointer',
+              opacity: busy ? 0.5 : 1,
             }}
           >
             <RefreshCw size={13} />
@@ -764,14 +749,10 @@ export default function UpdateModal({
               </button>
             )}
 
-            {updateState.stage === 'error' && updateState.latestVersion && updateState.assetName && (
+            {(pending || updateState.stage === 'error') && updateState.latestVersion && updateState.assetName && (
               <button
                 type="button"
-                onClick={() => {
-                  const nextMirror = !updateState.useMirror ? true : useMirror;
-                  setUseMirror(nextMirror);
-                  void window.anypet.downloadUpdate({ useMirror: nextMirror });
-                }}
+                onClick={() => void window.anypet.downloadUpdate({ useMirror })}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -786,8 +767,8 @@ export default function UpdateModal({
                   cursor: 'pointer',
                 }}
               >
-                <Download size={14} />
-                {!updateState.useMirror ? '切换加速镜像重试' : '重试下载'}
+                {pending ? <RefreshCw size={14} /> : <Download size={14} />}
+                {pending ? '重试校验' : '重试下载'}
               </button>
             )}
 

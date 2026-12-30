@@ -1,0 +1,37 @@
+.catch-picker {
+  margin-bottom: 9px;
+  color: #c5cedd;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.catch-picker button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgb(255 132 75 / 50%);
+  background: rgb(255 132 75 / 20%);
+  color: #ffc1a4;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.catch-picker [aria-expanded] { justify-content: space-between; }
+.catch-picker [role=group] { display: grid; gap: 6px; padding: 6px 0; }
+.catch-picker [role=group] button {
+  min-height: 44px;
+  border-color: transparent;
+  background: #303645;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.catch-picker img { object-fit: contain; flex: none; }
+.catch-picker small { margin-left: auto; color: #b4e6da; font-size: 11px; }
+.catch-picker p { margin: 0; }
+.catch-picker [role=status] { color: #ffb5aa; }
+.catch-picker button:hover { border-color: #ffb386; }
+.catch-picker button:active { background: #512e23; }
+.catch-picker button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }

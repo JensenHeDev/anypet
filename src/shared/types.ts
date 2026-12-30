@@ -1,10 +1,16 @@
-import type { Personality, Progress, ShareOptions } from './companion';
+import type { CatchResult, Personality, Progress, ShareOptions, StageReaction } from './companion';
+import type { StageArea, StagePosition, StageState } from './stageLayout';
+import type { InvitationResult } from './invitations';
+import type { MemoryOptions, PetMemory, Toy } from './memory';
+import type { ReplayRequest, ReplayStatus } from './replay';
+import type { DraftReference, DraftResult, DraftSummary, WorkshopDraft } from './drafts';
 
 export type EyeStyle = 'cute' | 'googly' | 'sleepy';
 export type Liveliness = 'calm' | 'normal' | 'hyper';
 export type MovementMode = 'roam' | 'ground';
 export type PetPoseKey = 'idle' | 'walk' | 'sleep' | 'happy';
 export type PetPoseSprites = Partial<Record<PetPoseKey, string>>;
+export type PetImageKey = 'main' | 'original' | PetPoseKey;
 export type CartoonOutputMode = 'single' | 'sprite_sheet';
 export type CartoonStyleId =
   | 'chibi_sticker'
@@ -16,12 +22,24 @@ export type AiCartoonProviderId = 'volcengine' | 'dashscope' | 'gemini' | 'opena
 
 export interface AiCartoonSettings {
   provider: AiCartoonProviderId;
-  apiKey: string;
   baseUrl: string;
   model: string;
 }
 
+export interface AiStatus extends AiCartoonSettings {
+  configured: boolean;
+  canProtect: boolean;
+  sessionOnly: boolean;
+  savedKey: 'none' | 'protected' | 'locked' | 'legacy';
+}
+
+export type AiChange =
+  | { action: 'save' | 'session'; settings: AiCartoonSettings; replacement?: string }
+  | { action: 'clear' | 'end-session' };
+export type AiChangeResult = { ok: true; status: AiStatus } | { ok: false; error: string };
+
 export interface CartoonizeRequest {
+  confirmed: AiCartoonSettings;
   imageDataUrl: string;
   style: AiCartoonStyleId;
   outputMode?: CartoonOutputMode;
@@ -53,6 +71,8 @@ export interface PetProfile {
   imageDataUrl: string;
   width: number;
   height: number;
+  /** Read-time diagnostics only. The index retains the original filenames until repaired. */
+  missingImages?: PetImageKey[];
   scale: number;
   liveliness: Liveliness;
   personality?: Personality;
@@ -88,6 +108,7 @@ export interface PetReminderRule {
 }
 
 export interface StageBubblePayload {
+  focusComplete?: boolean;
   petId?: string;
   text: string;
   durationMs?: number;
@@ -100,6 +121,8 @@ export type UpdateStage =
   | 'up-to-date'
   | 'available'
   | 'downloading'
+  | 'verifying'
+  | 'verification-pending'
   | 'downloaded'
   | 'installing'
   | 'error';
@@ -129,8 +152,23 @@ export interface PetPackActionResult {
   filePath?: string;
   petName?: string;
   error?: string;
-  state?: AppStatePayload;
 }
+
+export interface PackPreview {
+  id: string;
+  name: string;
+  thumbnail: string;
+  poses: PetPoseSprites;
+  personality: Personality;
+  liveliness: Liveliness;
+  hasOriginal: boolean;
+  lineCount: number;
+  points?: number;
+}
+
+export type PackPreviewResult = { ok: true; preview: PackPreview } |
+  { ok: false; canceled?: boolean; error?: string };
+export type PackSelection = ShareOptions & { behavior?: boolean; active?: boolean };
 
 export interface GlobalSettings {
   lockedClickThrough: boolean;
@@ -140,7 +178,6 @@ export interface GlobalSettings {
   autonomousEnabled?: boolean;
   collisionsEnabled?: boolean;
   movementMode?: MovementMode;
-  aiCartoon?: AiCartoonSettings;
   /** Main pet IDs hidden by one-click stow so they can be restored together */
   lastStowedPetIds?: string[];
   /** Launch automatically when Windows starts */
@@ -160,7 +197,42 @@ export interface GlobalSettings {
 export interface AppStatePayload {
   pets: PetProfile[];
   settings: GlobalSettings;
+  progressUnavailable?: boolean;
+  memoryUnavailable?: boolean;
 }
+
+export type WardrobePet = Pick<PetProfile, 'id' | 'name' | 'active' | 'clonedFrom' | 'scale' |
+  'liveliness' | 'personality' | 'customLines' | 'progress' | 'createdAt' | 'missingImages'> & {
+  thumbnail: string;
+  poseCount: number;
+  hasOriginal: boolean;
+  eyesEnabled: boolean;
+};
+
+export interface StudioState extends Omit<AppStatePayload, 'pets'> {
+  pets: WardrobePet[];
+  ai?: AiStatus;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  savedAt: number;
+  petCount: number;
+  growthCount: number;
+  memoryCount?: number;
+  canRestore: boolean;
+}
+
+export interface RecoveryInfo {
+  snapshots: SnapshotInfo[];
+  error?: string;
+  blocked?: boolean;
+  progressUnavailable?: boolean;
+  memoryUnavailable?: boolean;
+  canClear: boolean;
+}
+
+export type RecoveryAction = 'inspect' | 'open' | 'retry' | 'restore' | 'growth' | 'memory' | 'reset-memory' | 'clear' | 'close';
 
 export interface AutoImportPayload {
   id: string;
@@ -171,28 +243,57 @@ export interface AutoImportPayload {
 
 export type StudioModalTarget = `profile:${string}` | 'update' | 'guide' | 'reminders' | 'whatsnew';
 
+export type MemoryResult = { ok: true; memory: PetMemory } | { ok: false; error: string };
+
 export interface AnyPetBridge {
-  getState: () => Promise<AppStatePayload>;
-  onStateChanged: (cb: (state: AppStatePayload) => void) => () => void;
+  recovery: (action: RecoveryAction, id?: string) => Promise<RecoveryInfo>;
+  getState: () => Promise<StageState>;
+  startFocus: (minutes: number, muted: boolean) => Promise<boolean>;
+  onStateChanged: (cb: (state: StageState) => void) => () => void;
+  rememberPositions: (positions: StagePosition[]) => Promise<boolean>;
+  setStageArea: (area: StageArea) => Promise<boolean>;
+  onDrawStageArea: (cb: () => void) => () => void;
+  onStageRelocated: (cb: () => void) => () => void;
+  getStudioState: () => Promise<StudioState>;
+  onStudioStateChanged: (cb: (state: StudioState) => void) => () => void;
+  getPetForEdit: (id: string) => Promise<PetProfile | null>;
+  listDrafts: () => Promise<DraftResult<DraftSummary[]>>;
+  saveDraft: (draft: WorkshopDraft, current?: DraftReference) => Promise<DraftResult<DraftSummary>>;
+  openDraft: (ref: DraftReference) => Promise<DraftResult<WorkshopDraft>>;
+  deleteDraft: (ref: DraftReference) => Promise<DraftResult<void>>;
+  getMemory: (id: string) => Promise<MemoryResult>;
+  setMemoryOptions: (id: string, options: Partial<MemoryOptions>) => Promise<MemoryResult>;
+  clearMemory: (id: string) => Promise<MemoryResult>;
+  replayToy: (id: string, toy: Toy) => Promise<ReplayStatus>;
+  onReplay: (cb: (request: ReplayRequest) => ReplayStatus) => () => void;
+  changeAi: (change: AiChange) => Promise<AiChangeResult>;
   onSpawnImpulse: (cb: (petId: string) => void) => () => void;
   onSummonAll: (cb: () => void) => () => void;
   onStageBubble: (cb: (payload: StageBubblePayload) => void) => () => void;
+  requestInvitation: (idleIds: string[]) => Promise<InvitationResult>;
+  answerInvitation: (id: string, day: string, accept: boolean) => Promise<boolean>;
+  onWithdrawInvitation: (cb: () => void) => () => void;
   onStudioEditPet: (cb: (petId: string) => void) => () => void;
   onStudioOpenModal: (cb: (modal: StudioModalTarget) => void) => () => void;
   consumePendingImport: () => Promise<AutoImportPayload | null>;
   onAutoImport: (cb: (payload: AutoImportPayload) => void) => () => void;
-  upsertPet: (pet: PetProfile) => Promise<AppStatePayload>;
-  patchPet: (id: string, partial: Partial<PetProfile>) => Promise<AppStatePayload>;
-  deletePet: (id: string) => Promise<AppStatePayload>;
-  duplicatePet: (id: string) => Promise<AppStatePayload>;
-  stowAllPets: () => Promise<AppStatePayload>;
-  restoreStowedPets: () => Promise<AppStatePayload>;
-  saveProgress: (id: string, progress: Progress) => void;
+  upsertPet: (pet: PetProfile, expectedCreatedAt?: number) => Promise<void>;
+  patchPet: (id: string, partial: Partial<PetProfile>) => Promise<void>;
+  deletePet: (id: string) => Promise<void>;
+  duplicatePet: (id: string) => Promise<void>;
+  stowAllPets: () => Promise<void>;
+  restoreStowedPets: () => Promise<void>;
+  reportReaction: (id: string, reaction: StageReaction) => Promise<Progress | null>;
+  partnerCounts: (id: string) => Promise<[string, number][] | null>;
+  beginCatch: (id: string, partnerId: string) => Promise<number | null>;
+  finishCatch: (round: number, reaction?: StageReaction) => Promise<CatchResult>;
   onProgress: (cb: (id: string, progress: Progress) => void) => () => void;
   openProfile: (petId: string) => Promise<void>;
   exportPetPack: (petId: string, options?: ShareOptions) => Promise<PetPackActionResult>;
-  importPetPack: () => Promise<PetPackActionResult>;
-  updateSettings: (partial: Partial<GlobalSettings>) => Promise<AppStatePayload>;
+  previewPetPack: () => Promise<PackPreviewResult>;
+  cancelPetPack: (id: string) => Promise<void>;
+  importPetPack: (id: string, selection: PackSelection) => Promise<PetPackActionResult>;
+  updateSettings: (partial: Partial<GlobalSettings>) => Promise<void>;
   testPetBubble: (payload: StageBubblePayload) => Promise<void>;
   cartoonizeImage: (req: CartoonizeRequest) => Promise<CartoonizeResponse>;
   setIgnoreMouse: (ignore: boolean) => void;
@@ -207,7 +308,6 @@ export interface AnyPetBridge {
     silent?: boolean;
   }) => Promise<{ ok: boolean; error?: string; devRevealed?: boolean }>;
   openExternalUrl: (url: string) => Promise<void>;
-  showSystemNotification: (payload: { title: string; body: string }) => Promise<void>;
 }
 
 declare global {

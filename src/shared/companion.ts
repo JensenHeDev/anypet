@@ -16,7 +16,7 @@ export const moods = {
 export type Mood = keyof typeof moods;
 
 export function personality(pet: Pick<PetProfile, 'personality' | 'liveliness'>): Personality {
-  if (pet.personality && Object.hasOwn(traits, pet.personality)) return pet.personality;
+  if (typeof pet.personality === 'string' && Object.hasOwn(traits, pet.personality)) return pet.personality;
   return pet.liveliness === 'calm' ? 'lazy' : pet.liveliness === 'hyper' ? 'playful' : 'curious';
 }
 
@@ -35,6 +35,18 @@ export const activities = {
   poke: '戳戳', pet: '摸头', hug: '抱抱', throw: '抛飞', ball: '接球', food: '投喂', box: '躲猫猫',
 };
 export type Activity = keyof typeof activities;
+// The stage predicts the next lifetime count. Only the main process can
+// accept that transition, award points or date a memory.
+export interface StageReaction {
+  mood: Mood;
+  completion?: { action: Activity; count: number };
+}
+export const partnershipMilestone = 3;
+export interface CatchResult {
+  progress: Progress | null;
+  // Absent on refusal or reconciliation, even if an earlier game was the third.
+  games?: number;
+}
 export interface Progress {
   points: number;
   lastDay: string;
@@ -61,13 +73,17 @@ export function normalizeProgress(raw?: Partial<Progress>): Progress {
   return {
     points: Math.min(100, safe(raw?.points)), counts, rewards,
     lastDay: typeof raw?.lastDay === 'string' ? raw.lastDay.slice(0, 10) : '',
-    mood: raw?.mood && Object.hasOwn(moods, raw.mood) ? raw.mood : 'calm',
+    mood: typeof raw?.mood === 'string' && Object.hasOwn(moods, raw.mood) ? raw.mood : 'calm',
     moodUntil: safe(raw?.moodUntil),
   };
 }
 
 export function moodOf(p?: Progress, time = Date.now()): Mood {
   return p && p.moodUntil > time ? p.mood : 'calm';
+}
+
+export function withMood(p: Progress, mood: Mood, now: number): Progress {
+  return { ...p, mood, moodUntil: now + (mood === 'sleepy' ? 120000 : mood === 'angry' ? 20000 : 12000) };
 }
 
 export function record(p: Progress, action: Activity, now: number): Progress {
@@ -77,20 +93,28 @@ export function record(p: Progress, action: Activity, now: number): Progress {
   const reward = now - (p.rewards[action] ?? -Infinity) >= 30_000;
   return {
     ...p, lastDay: day,
-    counts: { ...p.counts, [action]: p.counts[action] + 1 },
+    counts: { ...p.counts, [action]: Math.min(Number.MAX_SAFE_INTEGER, p.counts[action] + 1) },
     points: Math.min(100, p.points + bonus + (reward ? 1 : 0)),
     rewards: reward ? { ...p.rewards, [action]: now } : p.rewards,
   };
 }
 
+// Snapshot and sharing boundaries never pass a nested object through a scalar field.
+export function scalarFields<T extends object, K extends keyof T>(value: T, keys: K[]): Pick<T, K> {
+  return Object.fromEntries(keys.filter(k => ['string', 'number', 'boolean'].includes(typeof value[k]))
+    .map(k => [k, value[k]])) as Pick<T, K>;
+}
+
 export type ShareOptions = { original?: boolean; progress?: boolean; lines?: boolean };
 export function packPet(pet: PetProfile, opts: ShareOptions = {}) {
-  const { name, imageDataUrl, poses, width, height, scale, liveliness, outlineEnabled, flipOnWalk, eyes } = pet;
   return {
-    name, imageDataUrl, poses, width, height, scale, liveliness, outlineEnabled, flipOnWalk, eyes,
+    ...scalarFields(pet, ['name', 'imageDataUrl', 'width', 'height', 'scale', 'liveliness',
+      'outlineEnabled', 'flipOnWalk']),
+    poses: pet.poses && scalarFields(pet.poses, ['idle', 'walk', 'sleep', 'happy']),
+    eyes: scalarFields(pet.eyes, ['enabled', 'centerX', 'centerY', 'spacing', 'eyeSize', 'blushEnabled', 'style']),
     personality: personality(pet),
-    ...(opts.original === true && pet.originalImageDataUrl ? { originalImageDataUrl: pet.originalImageDataUrl } : {}),
+    ...(opts.original === true && typeof pet.originalImageDataUrl === 'string' && pet.originalImageDataUrl ? { originalImageDataUrl: pet.originalImageDataUrl } : {}),
     ...(opts.lines === true ? { customLines: cleanLines(pet.customLines) } : {}),
-    ...(opts.progress === true && pet.progress ? { progress: pet.progress } : {}),
+    ...(opts.progress === true && pet.progress ? { progress: normalizeProgress(pet.progress) } : {}),
   };
 }

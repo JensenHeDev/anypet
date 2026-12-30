@@ -1,13 +1,17 @@
 import { app, shell } from 'electron';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { assetUrl, checksumFor, installerName, officialManifest, RELEASES_PAGE, sha256File, stableVersion } from './updateIntegrity';
 import path from 'node:path';
 import type { UpdateStatePayload } from '../src/shared/types';
 
 export const GITHUB_OWNER = 'JensenHeDev';
 export const GITHUB_REPO = 'anypet';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
-export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+export const GITHUB_RELEASES_PAGE = RELEASES_PAGE;
 export const GITHUB_LATEST_WEB = `${GITHUB_RELEASES_PAGE}/latest`;
 export const GITHUB_RAW_PACKAGE_JSON = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/package.json`;
 
@@ -50,29 +54,47 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-function pickWindowsInstallerAsset(assets: GithubReleaseAsset[] = []): GithubReleaseAsset | null {
-  const exeAssets = assets.filter((a) => {
-    const name = (a.name || '').toLowerCase();
-    return name.endsWith('.exe') && !name.endsWith('.blockmap') && !!a.browser_download_url;
-  });
-  if (exeAssets.length === 0) return null;
-  const setup = exeAssets.find((a) => (a.name || '').toLowerCase().includes('setup'));
-  return setup ?? exeAssets[0];
+export interface UpdateHost {
+  version: string;
+  directory: string;
+  request: typeof fetch;
+  reveal: (file: string) => void;
+  launch: (file: string, args: string[]) => Promise<void>;
 }
 
+function electronHost(): UpdateHost {
+  return {
+    version: app.getVersion(),
+    directory: path.join(app.getPath('temp'), 'anypet-updates'),
+    request: fetch,
+    reveal: file => shell.showItemInFolder(file),
+    launch: (file, args) => new Promise((resolve, reject) => {
+      const child = spawn(file, args, { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    }),
+  };
+}
+
+type Target = { version: string; name: string; size: number; file: string };
+
 export class UpdateService {
-  private isDev: boolean;
-  private onChange: (state: UpdateStatePayload) => void;
   private state: UpdateStatePayload;
-  private assetDownloadUrl: string | null = null;
+  private target?: Target;
+  private checking = false;
   private abortController: AbortController | null = null;
 
-  constructor(isDev: boolean, onChange: (state: UpdateStatePayload) => void) {
-    this.isDev = isDev;
-    this.onChange = onChange;
+  constructor(
+    private readonly isDev: boolean,
+    private readonly onChange: (state: UpdateStatePayload) => void,
+    private readonly host: UpdateHost = electronHost()
+  ) {
     this.state = {
       stage: 'idle',
-      currentVersion: app.getVersion(),
+      currentVersion: host.version,
       releaseUrl: GITHUB_RELEASES_PAGE,
       useMirror: false,
       isDev,
@@ -84,15 +106,15 @@ export class UpdateService {
   }
 
   private emit(partial: Partial<UpdateStatePayload>): UpdateStatePayload {
-    this.state = {
-      ...this.state,
-      ...partial,
-      currentVersion: app.getVersion(),
-      isDev: this.isDev,
-    };
+    this.state = { ...this.state, ...partial };
     const snapshot = this.getState();
     this.onChange(snapshot);
     return snapshot;
+  }
+
+  private busy(): boolean {
+    return this.checking || !!this.abortController ||
+      this.state.stage === 'verifying' || this.state.stage === 'installing';
   }
 
   private async fetchWithTimeout(
@@ -103,7 +125,7 @@ export class UpdateService {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await this.host.request(url, { ...init, signal: controller.signal });
     } finally {
       clearTimeout(timer);
     }
@@ -124,7 +146,7 @@ export class UpdateService {
         {
           headers: {
             Accept: 'application/vnd.github+json',
-            'User-Agent': `AnyPet-Desktop/${app.getVersion()}`,
+            'User-Agent': `AnyPet-Desktop/${this.host.version}`,
           },
         },
         API_TIMEOUT_MS
@@ -163,7 +185,7 @@ export class UpdateService {
         GITHUB_LATEST_WEB,
         {
           redirect: 'follow',
-          headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` },
+          headers: { 'User-Agent': `AnyPet-Desktop/${this.host.version}` },
         },
         CHECK_TIMEOUT_MS
       );
@@ -185,7 +207,7 @@ export class UpdateService {
       const assetsUrl = `${GITHUB_RELEASES_PAGE}/expanded_assets/${encodeURIComponent(tag)}`;
       const assetsRes = await this.fetchWithTimeout(
         assetsUrl,
-        { headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` } },
+        { headers: { 'User-Agent': `AnyPet-Desktop/${this.host.version}` } },
         CHECK_TIMEOUT_MS
       );
 
@@ -222,7 +244,7 @@ export class UpdateService {
   }
 
   /**
-   * Tier 3: Domestic mirror fallback via raw package.json + verified installer HEAD
+   * Tier 3: Domestic mirror fallback via raw package.json
    * (works for users in mainland China without VPN when github.com direct access fails).
    */
   private async fetchReleaseViaMirror(): Promise<{
@@ -240,7 +262,7 @@ export class UpdateService {
       try {
         const res = await this.fetchWithTimeout(
           item.url,
-          { headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` } },
+          { headers: { 'User-Agent': `AnyPet-Desktop/${this.host.version}` } },
           CHECK_TIMEOUT_MS
         );
         if (!res.ok) {
@@ -248,50 +270,13 @@ export class UpdateService {
           continue;
         }
         const pkg = (await res.json()) as { version?: string };
-        const ver = normalizeVersion(pkg.version || '');
+        const ver = stableVersion(pkg.version);
         if (!ver || ver === '0.0.0') continue;
-
-        const tag = `v${ver}`;
-        const assetCandidates = [
-          `AnyPet-Setup-${ver}.exe`,
-          encodeURIComponent(`万物桌宠 AnyPet-Setup-${ver}.exe`),
-        ];
-
-        const assets: GithubReleaseAsset[] = [];
-        for (const fileName of assetCandidates) {
-          const directUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tag}/${fileName}`;
-          const probeUrl = item.prefix ? `${item.prefix}${directUrl}` : directUrl;
-          try {
-            const head = await this.fetchWithTimeout(
-              probeUrl,
-              {
-                method: 'HEAD',
-                redirect: 'follow',
-                headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` },
-              },
-              8_000
-            );
-            if (head.ok) {
-              const size = Number.parseInt(head.headers.get('content-length') || '0', 10) || 0;
-              assets.push({
-                name: decodeURIComponent(fileName),
-                size,
-                browser_download_url: directUrl,
-              });
-              break;
-            }
-          } catch {
-            // try next candidate filename
-          }
-        }
-
-        if (assets.length === 0) {
-          const fallbackName = `AnyPet-Setup-${ver}.exe`;
-          assets.push({
-            name: fallbackName,
-            browser_download_url: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tag}/${fallbackName}`,
-          });
-        }
+        // A mirror can suggest a version but cannot choose the file, digest
+        // or destination URL. Only a published official checksum authorizes it.
+        const tag = 'v' + ver;
+        const name = installerName(ver);
+        const assets = [{ name, browser_download_url: assetUrl(ver, name) }];
 
         return {
           viaMirror: Boolean(item.prefix),
@@ -310,13 +295,15 @@ export class UpdateService {
   }
 
   public async checkForUpdates(options?: { silent?: boolean }): Promise<UpdateStatePayload> {
-    if (this.state.stage === 'downloading' || this.state.stage === 'installing') {
-      return this.getState();
-    }
-
+    if (this.busy()) return this.getState();
+    this.checking = true;
     const silent = !!options?.silent;
     if (!silent) {
-      this.emit({ stage: 'checking', error: undefined });
+      this.target = undefined;
+      this.emit({
+        stage: 'checking', error: undefined, downloadedPath: undefined, assetName: undefined,
+        latestVersion: undefined, releaseUrl: GITHUB_RELEASES_PAGE, releaseNotes: undefined,
+      });
     }
 
     try {
@@ -330,7 +317,7 @@ export class UpdateService {
         if (silent) return this.getState();
         return this.emit({
           stage: 'up-to-date',
-          latestVersion: app.getVersion(),
+          latestVersion: this.host.version,
           releaseNotes: 'GitHub 仓库暂未发布 Release 安装包，当前为本地最新版本。',
           releaseUrl: GITHUB_RELEASES_PAGE,
           error: undefined,
@@ -346,7 +333,7 @@ export class UpdateService {
           if (silent) return this.getState();
           return this.emit({
             stage: 'up-to-date',
-            latestVersion: app.getVersion(),
+            latestVersion: this.host.version,
             releaseNotes: 'GitHub 仓库暂未发布 Release 安装包，当前为本地最新版本。',
             releaseUrl: GITHUB_RELEASES_PAGE,
             error: undefined,
@@ -375,85 +362,107 @@ export class UpdateService {
         });
       }
 
-      const latestVersion = normalizeVersion(release.tag_name || release.name || '');
-      const currentVersion = app.getVersion();
-      const asset = pickWindowsInstallerAsset(release.assets);
-      const releaseUrl = release.html_url || GITHUB_RELEASES_PAGE;
-
-      if (!latestVersion || compareSemver(latestVersion, currentVersion) <= 0) {
-        this.assetDownloadUrl = null;
+      const version = stableVersion(release.tag_name);
+      if (!version || release.tag_name !== 'v' + version) {
+        throw new Error('未能识别正式发布版本');
+      }
+      const releaseUrl = GITHUB_RELEASES_PAGE + '/tag/v' + version;
+      if (compareSemver(version, this.host.version) <= 0) {
         if (silent) return this.getState();
         return this.emit({
-          stage: 'up-to-date',
-          latestVersion: latestVersion || currentVersion,
-          releaseName: release.name || release.tag_name,
-          releaseNotes: release.body?.trim() || '',
-          publishedAt: release.published_at,
-          releaseUrl,
-          useMirror: usedMirror || this.state.useMirror,
-          error: undefined,
+          stage: 'up-to-date', latestVersion: version, releaseUrl,
+          releaseNotes: release.body?.trim() || '', error: undefined,
         });
       }
 
-      this.assetDownloadUrl = asset?.browser_download_url ?? null;
-
-      // Check if already downloaded intact in temp dir
-      const safeFileName = (asset?.name || `AnyPet-Setup-${latestVersion}.exe`).replace(
-        /[<>:"/\\|?*]/g,
-        '_'
-      );
-      const existingPath = path.join(app.getPath('temp'), 'anypet-updates', safeFileName);
-      if (
-        asset?.size &&
-        asset.size > 0 &&
-        fs.existsSync(existingPath) &&
-        fs.statSync(existingPath).size === asset.size
-      ) {
-        return this.emit({
-          stage: 'downloaded',
-          latestVersion,
-          releaseName: release.name || `v${latestVersion}`,
-          releaseNotes: release.body?.trim() || '',
-          publishedAt: release.published_at,
-          releaseUrl,
-          assetName: asset.name,
-          totalBytes: asset.size,
-          transferredBytes: asset.size,
-          percent: 100,
-          bytesPerSecond: 0,
-          downloadedPath: existingPath,
-          useMirror: usedMirror || this.state.useMirror,
-          error: undefined,
-        });
-      }
-
-      return this.emit({
-        stage: 'available',
-        latestVersion,
-        releaseName: release.name || `v${latestVersion}`,
-        releaseNotes: release.body?.trim() || '',
-        publishedAt: release.published_at,
-        releaseUrl,
-        assetName: asset?.name,
-        totalBytes: asset?.size ?? 0,
-        transferredBytes: 0,
-        percent: 0,
-        bytesPerSecond: 0,
-        downloadedPath: undefined,
+      const name = installerName(version);
+      const asset = release.assets?.find(a => a.name === name &&
+        a.browser_download_url === assetUrl(version, name));
+      const size = asset?.size && Number.isSafeInteger(asset.size) && asset.size > 0 ? asset.size : 0;
+      this.target = asset ? { version, name, size, file: path.join(this.host.directory, name) } : undefined;
+      const metadata: Partial<UpdateStatePayload> = {
+        latestVersion: version, releaseName: release.name || release.tag_name,
+        releaseNotes: release.body?.trim() || '', publishedAt: release.published_at,
+        releaseUrl, assetName: asset?.name, totalBytes: size,
+        transferredBytes: 0, percent: 0, bytesPerSecond: 0, downloadedPath: undefined,
         useMirror: usedMirror || this.state.useMirror,
-        error: asset
-          ? undefined
-          : '已检测到新版本，但该 Release 尚未附带 Windows (.exe) 安装包',
-      });
+        error: asset ? undefined : '此版本尚未附带匹配的 Windows 安装包，请查看官方发布页',
+      };
+      if (this.target && fs.existsSync(this.target.file)) {
+        return await this.verify(this.target, metadata);
+      }
+      return this.emit({ ...metadata, stage: 'available' });
     } catch (err) {
       if (silent) return this.getState();
-      const msg =
-        err instanceof Error && err.name === 'AbortError'
-          ? '连接更新源超时，请检查网络后重试'
-          : err instanceof Error
-          ? `检查更新失败：${err.message}`
-          : '检查更新失败，请检查网络连接';
-      return this.emit({ stage: 'error', error: msg });
+      this.target = undefined;
+      return this.emit({
+        stage: 'error', downloadedPath: undefined, assetName: undefined,
+        error: err instanceof Error ? '检查更新失败：' + err.message : '检查更新失败，请稍后重试',
+      });
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  private discard(target: Target): UpdateStatePayload {
+    let removed = true;
+    try {
+      fs.unlinkSync(target.file);
+    } catch (error) {
+      removed = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+    return this.emit({
+      stage: 'error', downloadedPath: undefined, transferredBytes: 0, percent: 0, bytesPerSecond: 0,
+      error: removed
+        ? '安装包校验失败，文件已丢失或与官方版本不符。错误缓存已清除，请重新下载。'
+        : '安装包校验失败，无法清除缓存。请关闭占用文件的程序再重试，切勿运行此文件。',
+    });
+  }
+
+  // All three entry points (download, old cache, launch) read the official
+  // manifest afresh. Only this method can grant the downloaded state.
+  private async verify(
+    target: Target, metadata: Partial<UpdateStatePayload> = {}, beforeLaunch = false
+  ): Promise<UpdateStatePayload> {
+    this.emit({
+      ...metadata, stage: 'verifying', downloadedPath: undefined, percent: 100,
+      bytesPerSecond: 0, error: undefined,
+    });
+    let expected: string;
+    try {
+      const manifest = await officialManifest(target.version, this.host.request, CHECK_TIMEOUT_MS);
+      expected = checksumFor(manifest, target.name);
+    } catch {
+      return this.emit({
+        stage: 'verification-pending',
+        error: '暂时无法取得有效的 GitHub 官方 SHA-256 校验信息。已保留下载，暂停安装。请重试校验或查看官方发布页。',
+      });
+    }
+
+    try {
+      const before = fs.lstatSync(target.file);
+      if (!before.isFile() || !before.size || (target.size && before.size !== target.size)) {
+        return this.discard(target);
+      }
+      const actual = await sha256File(target.file);
+      const after = fs.lstatSync(target.file);
+      if (actual !== expected || !after.isFile() || before.ino !== after.ino ||
+          before.size !== after.size || before.ctimeMs !== after.ctimeMs || before.mtimeMs !== after.mtimeMs) {
+        return this.discard(target);
+      }
+      const verified: UpdateStatePayload = {
+        ...this.state, stage: 'downloaded', downloadedPath: target.file,
+        totalBytes: after.size, transferredBytes: after.size,
+      };
+      // Do not notify the renderer or re-enable install between the final
+      // comparison and handing the verified path to the launcher.
+      return beforeLaunch ? verified : this.emit(verified);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return this.discard(target);
+      return this.emit({
+        stage: 'verification-pending',
+        error: '无法读取安装包，暂停安装。请关闭占用文件的程序后重试校验。',
+      });
     }
   }
 
@@ -472,8 +481,8 @@ export class UpdateService {
     let lastError: Error | null = null;
     for (const candidateUrl of candidates) {
       try {
-        const res = await fetch(candidateUrl, {
-          headers: { 'User-Agent': `AnyPet-Desktop/${app.getVersion()}` },
+        const res = await this.host.request(candidateUrl, {
+          headers: { 'User-Agent': `AnyPet-Desktop/${this.host.version}` },
           redirect: 'follow',
           signal,
         });
@@ -493,218 +502,104 @@ export class UpdateService {
     useMirror?: boolean;
     fallbackMirror?: boolean;
   }): Promise<UpdateStatePayload> {
-    if (this.state.stage === 'downloading') {
-      return this.getState();
-    }
-    if (!this.assetDownloadUrl) {
-      const checked = await this.checkForUpdates();
-      if (!this.assetDownloadUrl) {
-        return checked;
-      }
-    }
+    if (this.busy()) return this.getState();
+    if (!this.target) return this.checkForUpdates();
+    const target = this.target;
+    if (fs.existsSync(target.file)) return this.verify(target);
 
     const useMirror = options?.useMirror ?? this.state.useMirror ?? false;
-    const fallbackMirror = options?.fallbackMirror ?? false;
-    const rawName =
-      this.state.assetName || `AnyPet-Setup-${this.state.latestVersion || 'latest'}.exe`;
-    const safeFileName = rawName.replace(/[<>:"/\\|?*]/g, '_');
-    const updatesDir = path.join(app.getPath('temp'), 'anypet-updates');
-    fs.mkdirSync(updatesDir, { recursive: true });
-    const finalPath = path.join(updatesDir, safeFileName);
-    const partPath = `${finalPath}.part`;
-
-    if (fs.existsSync(partPath)) {
-      try {
-        fs.unlinkSync(partPath);
-      } catch {
-        // ignore
-      }
-    }
-
     const controller = new AbortController();
     this.abortController = controller;
-
     this.emit({
-      stage: 'downloading',
-      useMirror,
-      transferredBytes: 0,
-      percent: 0,
-      bytesPerSecond: 0,
-      error: undefined,
+      stage: 'downloading', useMirror, downloadedPath: undefined, totalBytes: target.size,
+      transferredBytes: 0, percent: 0, bytesPerSecond: 0, error: undefined,
     });
 
-    let writeStream: fs.WriteStream | null = null;
+    const part = target.file + '.' + randomUUID() + '.part';
     try {
+      fs.mkdirSync(this.host.directory, { recursive: true });
       const res = await this.fetchAssetStream(
-        this.assetDownloadUrl,
-        useMirror,
-        controller.signal,
-        fallbackMirror
+        assetUrl(target.version, target.name), useMirror, controller.signal, options?.fallbackMirror
       );
-      const headerLen = Number.parseInt(res.headers.get('content-length') || '0', 10) || 0;
-      const totalBytes = headerLen || this.state.totalBytes || 0;
-
-      writeStream = fs.createWriteStream(partPath);
-      const reader = res.body!.getReader();
-
+      const headerLen = Number(res.headers.get('content-length')) || 0;
+      const totalBytes = target.size || headerLen;
       let transferred = 0;
-      let lastEmitTime = Date.now();
-      let speedWindowStart = lastEmitTime;
-      let speedWindowBytes = 0;
-      let currentSpeed = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-
-        transferred += value.byteLength;
-        speedWindowBytes += value.byteLength;
-
-        if (!writeStream.write(Buffer.from(value))) {
-          await new Promise<void>((resolve, reject) => {
-            writeStream!.once('drain', resolve);
-            writeStream!.once('error', reject);
-          });
-        }
-
-        const now = Date.now();
-        const speedDt = now - speedWindowStart;
-        if (speedDt >= 450) {
-          currentSpeed = Math.round((speedWindowBytes * 1000) / speedDt);
-          speedWindowStart = now;
-          speedWindowBytes = 0;
-        }
-
-        if (now - lastEmitTime >= 120) {
-          lastEmitTime = now;
-          const percent =
-            totalBytes > 0 ? Math.min(99, Math.round((transferred / totalBytes) * 1000) / 10) : 0;
-          this.emit({
-            stage: 'downloading',
-            totalBytes,
-            transferredBytes: transferred,
-            percent,
-            bytesPerSecond: currentSpeed,
-          });
-        }
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        writeStream!.end(() => resolve());
-        writeStream!.once('error', reject);
+      let lastEmit = Date.now();
+      let lastBytes = 0;
+      const progress = new Transform({
+        transform: (chunk, _encoding, next) => {
+          transferred += chunk.length;
+          const now = Date.now();
+          if (now - lastEmit >= 250) {
+            this.emit({
+              transferredBytes: transferred, totalBytes,
+              percent: totalBytes ? Math.min(99, 100 * transferred / totalBytes) : 0,
+              bytesPerSecond: Math.round(1000 * (transferred - lastBytes) / (now - lastEmit)),
+            });
+            lastEmit = now;
+            lastBytes = transferred;
+          }
+          next(null, chunk);
+        },
       });
-      writeStream = null;
-
-      const statSize = fs.statSync(partPath).size;
-      if (totalBytes > 0 && statSize < totalBytes * 0.98) {
-        throw new Error('安装包下载不完整，请重试');
+      await pipeline(
+        Readable.fromWeb(res.body! as import('node:stream/web').ReadableStream<Uint8Array>),
+        progress, fs.createWriteStream(part, { flags: 'wx' }), { signal: controller.signal }
+      );
+      controller.signal.throwIfAborted();
+      if (!transferred || (headerLen && transferred !== headerLen) ||
+          (target.size && transferred !== target.size) || fs.statSync(part).size !== transferred) {
+        throw new Error('安装包长度与发布信息不符，请重新下载');
       }
-
-      if (fs.existsSync(finalPath)) {
-        fs.unlinkSync(finalPath);
-      }
-      fs.renameSync(partPath, finalPath);
-
-      return this.emit({
-        stage: 'downloaded',
-        totalBytes: totalBytes || statSize,
-        transferredBytes: statSize,
-        percent: 100,
-        bytesPerSecond: 0,
-        downloadedPath: finalPath,
-        error: undefined,
-      });
+      fs.renameSync(part, target.file);
+      return await this.verify(target, { totalBytes: transferred, transferredBytes: transferred });
     } catch (err) {
-      if (writeStream) {
-        try {
-          writeStream.destroy();
-        } catch {
-          // ignore
-        }
-      }
-      if (fs.existsSync(partPath)) {
-        try {
-          fs.unlinkSync(partPath);
-        } catch {
-          // ignore
-        }
-      }
-
+      try { fs.unlinkSync(part); } catch { /* Nothing reusable at this unique partial path. */ }
       if (controller.signal.aborted) {
         return this.emit({
-          stage: 'available',
-          transferredBytes: 0,
-          percent: 0,
-          bytesPerSecond: 0,
-          error: undefined,
+          stage: 'available', transferredBytes: 0, percent: 0, bytesPerSecond: 0, error: undefined,
         });
       }
-
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const hint = !useMirror ? '（建议勾选“国内加速镜像”后重试）' : '';
       return this.emit({
-        stage: 'error',
-        bytesPerSecond: 0,
-        error: `下载安装包失败：${rawMsg}${hint}`,
+        stage: 'error', bytesPerSecond: 0,
+        error: '下载安装包失败：' + (err instanceof Error ? err.message : '请检查网络后重试'),
       });
     } finally {
-      if (this.abortController === controller) {
-        this.abortController = null;
-      }
+      this.abortController = null;
     }
   }
 
   public cancelDownload(): UpdateStatePayload {
-    if (this.abortController) {
-      this.abortController.abort();
-      this.abortController = null;
-    }
-    if (this.state.stage === 'downloading') {
-      return this.emit({
-        stage: 'available',
-        transferredBytes: 0,
-        percent: 0,
-        bytesPerSecond: 0,
-        error: undefined,
-      });
-    }
+    // Let the active pipeline close and clean up before allowing another attempt.
+    if (this.state.stage === 'downloading') this.abortController?.abort();
     return this.getState();
   }
 
-  public installUpdate(
+  public async installUpdate(
     options: { silent?: boolean } | undefined,
     onWillQuit: () => void
-  ): { ok: boolean; error?: string; devRevealed?: boolean } {
-    const installerPath = this.state.downloadedPath;
-    if (!installerPath || !fs.existsSync(installerPath)) {
-      this.emit({ stage: 'available', error: '安装包文件不存在，请重新下载' });
-      return { ok: false, error: '安装包文件不存在，请重新下载' };
+  ): Promise<{ ok: boolean; error?: string; devRevealed?: boolean }> {
+    const target = this.target;
+    if (this.busy() || !target || this.state.stage !== 'downloaded' || this.state.downloadedPath !== target.file) {
+      return { ok: false, error: '请先完成安装包校验' };
     }
-
-    if (this.isDev) {
-      shell.showItemInFolder(installerPath);
-      return { ok: true, devRevealed: true };
-    }
+    const result = await this.verify(target, {}, true);
+    if (result.stage !== 'downloaded') return { ok: false, error: result.error };
 
     try {
-      this.emit({ stage: 'installing', error: undefined });
-      const silent = options?.silent !== false;
-      const args = silent ? ['/S', '--force-run'] : [];
-      const child = spawn(installerPath, args, {
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
-
-      setTimeout(() => {
-        onWillQuit();
-      }, 280);
+      if (this.isDev) {
+        this.host.reveal(target.file);
+        this.emit(result);
+        return { ok: true, devRevealed: true };
+      }
+      await this.host.launch(target.file, options?.silent === false ? [] : ['/S', '--force-run']);
+      this.emit({ stage: 'installing' });
+      setTimeout(onWillQuit, 280);
       return { ok: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '启动安装程序失败';
-      this.emit({ stage: 'error', error: msg });
-      return { ok: false, error: msg };
+    } catch {
+      const error = '无法启动安装程序，请重试校验后再安装';
+      this.emit({ stage: 'verification-pending', error });
+      return { ok: false, error };
     }
   }
 }

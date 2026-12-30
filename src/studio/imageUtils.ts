@@ -1,8 +1,6 @@
-export interface NormalizedSpriteResult {
-  dataUrl: string;
-  width: number;
-  height: number;
-}
+import type { DraftSprite } from '../shared/drafts';
+
+export type NormalizedSpriteResult = DraftSprite;
 
 export function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -242,5 +240,6 @@ export function trimAndNormalizeCanvas(
     dataUrl: out.toDataURL('image/png'),
     width: outW,
     height: outH,
+    crop: { x: minX, y: minY, width: cropW, height: cropH },
   };
 }

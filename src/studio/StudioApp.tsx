@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Compass,
@@ -20,14 +20,18 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type {
-  AppStatePayload,
+  StudioState, WardrobePet,
   AutoImportPayload,
+  PackPreview,
   PetProfile,
   StudioModalTarget,
   UpdateStatePayload,
 } from '../shared/types';
-import { GITHUB_REPO_URL, compareSemver } from '../shared/changelog';
+import { CHANGELOG_RELEASES, GITHUB_REPO_URL, compareSemver } from '../shared/changelog';
 import CompanionDialog from './CompanionDialog';
+import PackDialog from './PackDialog';
+import RecoveryDialog from './RecoveryDialog';
+import { fileOrBlobToDataUrl, loadImageElement } from './imageUtils';
 import { personality, traits, levelOf } from '../shared/companion';
 import CutoutEditor from './CutoutEditor';
 import GuideModal from './GuideModal';
@@ -39,7 +43,7 @@ type TabKey = 'workshop' | 'wardrobe';
 
 export default function StudioApp() {
   const [tab, setTab] = useState<TabKey>('workshop');
-  const [state, setState] = useState<AppStatePayload>({
+  const [state, setState] = useState<StudioState>({
     pets: [],
     settings: {
       lockedClickThrough: false,
@@ -49,17 +53,17 @@ export default function StudioApp() {
       bubblesEnabled: true,
       reminders: [],
       lastStowedPetIds: [],
-      aiCartoon: {
-        provider: 'volcengine',
-        apiKey: '',
-        baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-        model: 'doubao-seedream-5-0-260128',
-      },
     },
   });
   const [editingPet, setEditingPet] = useState<PetProfile | null>(null);
+  // An external edit/import starts a fresh editor. Late image decodes from
+  // the previous document must not land on the newly selected pet.
+  const [editorSession, setEditorSession] = useState(0);
   const [autoImport, setAutoImport] = useState<AutoImportPayload | null>(null);
   const [sharingId, setSharingId] = useState<string>();
+  const [preview, setPreview] = useState<PackPreview>();
+  const [readingPack, setReadingPack] = useState(false);
+  const [recovery, setRecovery] = useState(false);
   const [activeModal, setActiveModal] = useState<StudioModalTarget | null>(() => {
     const id = new URLSearchParams(window.location.search).get('profile');
     return id ? `profile:${id}` : null;
@@ -71,7 +75,7 @@ export default function StudioApp() {
   );
   const [updateState, setUpdateState] = useState<UpdateStatePayload>({
     stage: 'idle',
-    currentVersion: '1.4.0',
+    currentVersion: CHANGELOG_RELEASES[0].version,
   });
 
   const showWardrobeToast = (text: string, isError = false) => {
@@ -81,14 +85,36 @@ export default function StudioApp() {
     }, 3200);
   };
 
+  const editRequest = useRef(0);
+  const openEditor = async (id: string) => {
+    const request = ++editRequest.current;
+    const pet = await window.anypet.getPetForEdit(id).catch(() => null);
+    if (request !== editRequest.current) return;
+    if (!pet) {
+      setTab('wardrobe');
+      showWardrobeToast('找不到宠物或主图，请检查衣柜。', true);
+      return;
+    }
+    setEditorSession(n => n + 1);
+    setEditingPet(pet);
+    setTab('workshop');
+  };
+
   useEffect(() => {
     let mounted = true;
-    Promise.all([window.anypet.getState(), window.anypet.getUpdateState()]).then(
+    Promise.all([window.anypet.getStudioState(), window.anypet.getUpdateState()]).then(
       ([initial, initialUpdate]) => {
         if (!mounted) return;
         setState(initial);
         setUpdateState(initialUpdate);
+        if (initial.progressUnavailable || initial.memoryUnavailable || initial.pets.some(p => p.missingImages)) {
+          setTab('wardrobe');
+          if (initial.progressUnavailable || initial.memoryUnavailable) setRecovery(true);
+          return;
+        }
 
+        const edit = new URLSearchParams(window.location.search).get('edit');
+        if (edit) void openEditor(edit);
         const lastSeen = initial.settings.lastSeenVersion;
         const currVer = initialUpdate.currentVersion;
         if (currVer && (!lastSeen || compareSemver(currVer, lastSeen) > 0)) {
@@ -101,6 +127,8 @@ export default function StudioApp() {
 
     window.anypet.consumePendingImport().then((pending) => {
       if (mounted && pending) {
+        editRequest.current++;
+        setEditorSession(n => n + 1);
         setEditingPet(null);
         setTab('workshop');
         setAutoImport(pending);
@@ -109,12 +137,14 @@ export default function StudioApp() {
 
     const offAutoImport = window.anypet.onAutoImport((payload) => {
       if (!mounted) return;
+      editRequest.current++;
+      setEditorSession(n => n + 1);
       setEditingPet(null);
       setTab('workshop');
       setAutoImport(payload);
     });
 
-    const offState = window.anypet.onStateChanged((next) => {
+    const offState = window.anypet.onStudioStateChanged((next) => {
       if (mounted) setState(next);
     });
 
@@ -135,22 +165,11 @@ export default function StudioApp() {
       setActiveModal(modal);
     });
 
-    const offEdit = window.anypet.onStudioEditPet((petId) => {
-      setState((curr) => {
-        const found = curr.pets.find((p) => p.id === petId) ?? null;
-        if (found) {
-          const target = found.clonedFrom
-            ? curr.pets.find((p) => p.id === found.clonedFrom) ?? found
-            : found;
-          setEditingPet(target);
-          setTab('workshop');
-        }
-        return curr;
-      });
-    });
+    const offEdit = window.anypet.onStudioEditPet(id => { void openEditor(id); });
 
     return () => {
       mounted = false;
+      editRequest.current++;
       offAutoImport();
       offState();
       offProgress();
@@ -161,7 +180,7 @@ export default function StudioApp() {
   }, []);
 
   const mainPets = state.pets.filter((p) => !p.clonedFrom);
-  const clonesByMainId = new Map<string, PetProfile[]>();
+  const clonesByMainId = new Map<string, WardrobePet[]>();
   for (const pet of state.pets) {
     if (pet.clonedFrom && pet.active) {
       const list = clonesByMainId.get(pet.clonedFrom) ?? [];
@@ -169,25 +188,42 @@ export default function StudioApp() {
       clonesByMainId.set(pet.clonedFrom, list);
     }
   }
-  const activeCount = state.pets.filter((p) => p.active).length;
+  const activeCount = state.pets.filter((p) => p.active && p.thumbnail).length;
   const enabledReminderCount = (state.settings.reminders ?? []).filter((r) => r.enabled).length;
   const stowedValidCount = (state.settings.lastStowedPetIds ?? []).filter((id) =>
     mainPets.some((p) => p.id === id)
   ).length;
   const hasNewUpdate =
-    updateState.stage === 'available' || updateState.stage === 'downloaded';
+    updateState.stage === 'available' || updateState.stage === 'downloaded' ||
+    updateState.stage === 'verification-pending';
 
   const handleImportPack = async () => {
-    const res = await window.anypet.importPetPack();
-    if (res.canceled) return;
-    if (res.ok) {
-      showWardrobeToast(`已导入宠物「${res.petName || '新萌宠'}」并投放到桌面！`);
-    } else {
-      showWardrobeToast(res.error || '导入宠物包失败', true);
-    }
+    if (readingPack || preview) return;
+    setReadingPack(true);
+    setWardrobeToast(null);
+    try {
+      const result = await window.anypet.previewPetPack();
+      if (result.ok) setPreview(result.preview);
+      else if (!result.canceled) showWardrobeToast(result.error || '无法预览分享包。', true);
+    } catch {
+      showWardrobeToast('无法预览分享包，请重新选择。', true);
+    } finally { setReadingPack(false); }
   };
 
   const showStarBanner = !state.settings.starPromptDismissed;
+
+  const repairImage = async (pet: WardrobePet, file: File) => {
+    try {
+      const imageDataUrl = await fileOrBlobToDataUrl(file);
+      const img = await loadImageElement(imageDataUrl);
+      await window.anypet.patchPet(pet.id, {
+        imageDataUrl, width: img.naturalWidth, height: img.naturalHeight,
+      });
+      showWardrobeToast('已补好主图，保留原照和档案');
+    } catch {
+      showWardrobeToast('补图失败，请检查 PNG 或 JPEG 图片和磁盘空间', true);
+    }
+  };
 
   const handleDismissStar = () => {
     void window.anypet.updateSettings({ starPromptDismissed: true });
@@ -353,7 +389,7 @@ export default function StudioApp() {
           )}
 
           <button
-            title="切换桌宠移动方式：全屏无规则漫游 / 底部贴边行走"
+            title="在活动区域内自由漫游或沿下边缘行走。右键桌宠或打开托盘菜单可设置活动区域。"
             onClick={() =>
               void window.anypet.updateSettings({
                 movementMode:
@@ -371,7 +407,7 @@ export default function StudioApp() {
             }}
           >
             <Compass size={14} />
-            {(state.settings.movementMode ?? 'roam') === 'roam' ? '漫游' : '底栏'}
+            {(state.settings.movementMode ?? 'roam') === 'roam' ? '漫游' : '贴地'}
           </button>
 
           <button
@@ -473,10 +509,13 @@ export default function StudioApp() {
       <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <div style={{ display: tab === 'workshop' ? 'block' : 'none', height: '100%' }}>
           <CutoutEditor
+            key={editorSession}
+            visible={tab === 'workshop'}
             editingPet={editingPet}
             autoImport={autoImport}
-            aiCartoonSettings={state.settings.aiCartoon}
+            aiCartoonSettings={state.ai}
             onAutoImportHandled={() => setAutoImport(null)}
+            onDraftOpened={setEditingPet}
             onAutoDeployed={(savedPet) => {
               setEditingPet(savedPet);
               setTab('workshop');
@@ -509,6 +548,7 @@ export default function StudioApp() {
                 <strong style={{ color: '#ffb18c' }}>{activeCount}</strong> 只
                 {wardrobeToast && (
                   <span
+                    role={wardrobeToast.isError ? 'alert' : 'status'}
                     style={{
                       marginLeft: 12,
                       padding: '2px 9px',
@@ -526,9 +566,15 @@ export default function StudioApp() {
                 )}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button type="button" onClick={() => setRecovery(true)}
+                  style={{ ...cardSubBtnStyle, flex: 'none', padding: '7px 11px' }}>
+                  <RotateCcw size={14} />{state.progressUnavailable ? '成长记录异常 · ' : ''}
+                  {state.memoryUnavailable ? '记忆异常 · ' : ''}本机快照与恢复
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleImportPack()}
+                  aria-disabled={readingPack}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -544,7 +590,7 @@ export default function StudioApp() {
                   }}
                 >
                   <Upload size={13} />
-                  导入宠物包 (.anypet)
+                  {readingPack ? '正在读取分享包…' : '导入宠物包 (.anypet)'}
                 </button>
               </div>
             </div>
@@ -590,13 +636,22 @@ export default function StudioApp() {
                     overflow: 'hidden',
                   }}
                 >
-                  <img
-                    src={pet.imageDataUrl}
+                  {pet.thumbnail ? <img
+                    src={pet.thumbnail}
                     alt={pet.name}
                     style={{ maxWidth: '82%', maxHeight: '86%', objectFit: 'contain' }}
-                  />
+                  /> : <label style={{ textAlign: 'center', color: '#ffd3bd', fontSize: 13 }}>
+                    主图缺失或损坏，档案已保留
+                    <input type="file" aria-label={'为' + pet.name + '补主图'} accept="image/png,image/jpeg"
+                      style={{ display: 'block', maxWidth: 190, margin: '10px auto 0' }}
+                      onChange={e => {
+                        const file = e.target.files?.[0];
+                        if (file) void repairImage(pet, file);
+                        e.target.value = '';
+                      }} />
+                  </label>}
                   <div style={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                    {pet.poses && Object.keys(pet.poses).length >= 2 && (
+                    {pet.poseCount >= 2 && (
                       <span
                         style={{
                           fontSize: 11,
@@ -610,10 +665,10 @@ export default function StudioApp() {
                           fontWeight: 600,
                         }}
                       >
-                        🎬 {Object.keys(pet.poses).length}姿态
+                        🎬 {pet.poseCount}姿态
                       </span>
                     )}
-                    {pet.eyes.enabled && (
+                    {pet.eyesEnabled && (
                       <span
                         style={{
                           fontSize: 11,
@@ -658,6 +713,11 @@ export default function StudioApp() {
                   )}
                 </div>
 
+                {pet.missingImages && <div role="status" style={{ color: '#ffd3bd', fontSize: 13 }}>
+                  {pet.missingImages.includes('main') && '请补主图后再投放。'}
+                  {pet.missingImages.some(k => k !== 'main' && k !== 'original') && '缺失姿态将使用主图。'}
+                  {pet.missingImages.includes('original') && '原照不可用，请检查本机快照。'}
+                </div>}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14, color: '#f8fafc' }}>{pet.name}</div>
@@ -671,6 +731,7 @@ export default function StudioApp() {
                     </div>
                   </div>
                   <button
+                    disabled={!pet.thumbnail}
                     onClick={() => void window.anypet.patchPet(pet.id, { active: !pet.active })}
                     style={{
                       padding: '6px 12px',
@@ -683,32 +744,33 @@ export default function StudioApp() {
                       cursor: 'pointer',
                     }}
                   >
-                    {pet.active ? '在桌面 ✓' : '放上桌面'}
+                    {!pet.thumbnail ? '待补图' : pet.active ? '在桌面 ✓' : '放上桌面'}
                   </button>
                 </div>
 
                 <button onClick={() => setActiveModal(`profile:${pet.id}`)}
+                  title="查看性格、成长与共同回忆，设置记录和主动邀玩"
                   style={{ ...cardSubBtnStyle, flex: 'none', justifyContent: 'space-between', padding: '8px 10px' }}>
                   <span>性格与档案 · {traits[personality(pet)][0]}</span>
                   <span style={{ color: '#ffb690' }}>Lv.{levelOf(pet.progress?.points ?? 0)}　›</span>
                 </button>
                 <div style={{ display: 'flex', gap: 5 }}>
                   <button
-                    onClick={() => {
-                      setEditingPet(pet);
-                      setTab('workshop');
-                    }}
+                    disabled={!pet.thumbnail}
+                    onClick={() => void openEditor(pet.id)}
                     style={cardSubBtnStyle}
                   >
                     <Edit3 size={12} /> 编辑
                   </button>
                   <button
+                    disabled={!pet.thumbnail}
                     onClick={() => void window.anypet.duplicatePet(pet.id)}
                     style={cardSubBtnStyle}
                   >
                     <Copy size={12} /> 克隆
                   </button>
                   <button
+                    disabled={!pet.thumbnail}
                     title="导出为 .anypet 分享包发送给朋友"
                     onClick={() => setSharingId(pet.id)}
                     style={cardSubBtnStyle}
@@ -716,6 +778,8 @@ export default function StudioApp() {
                     <Share2 size={12} /> 导出
                   </button>
                   <button
+                    disabled={state.memoryUnavailable}
+                    title={state.memoryUnavailable ? '请先在本机快照与恢复中处理记忆异常' : undefined}
                     onClick={() => void window.anypet.deletePet(pet.id)}
                     style={{ ...cardSubBtnStyle, color: '#fca5a5' }}
                   >
@@ -731,7 +795,9 @@ export default function StudioApp() {
       </div>
 
       {/* Modals */}
-      {dialogPet && (sharingId || activeModal?.startsWith('profile:')) && (
+      {preview && <PackDialog preview={preview} close={() => setPreview(undefined)} notify={showWardrobeToast} />}
+      {recovery && <RecoveryDialog close={() => setRecovery(false)} />}
+      {!recovery && dialogPet && (sharingId || activeModal?.startsWith('profile:')) && (
         <CompanionDialog key={sharingId ? 'share:' + sharingId : activeModal}
           pet={dialogPet} share={!!sharingId} notify={showWardrobeToast}
           close={() => { setSharingId(undefined); setActiveModal(null); }} />

@@ -21,7 +21,7 @@ export class ThrowCollisions {
     for (const [source, flight] of [...this.flights]) {
       const speed = Math.hypot(source.vx, source.vy);
       flight.remaining -= dt;
-      if (!pets.has(source.profile.id) || source.reserved || !['falling', 'knocked'].includes(source.state) ||
+      if (pets.get(source.profile.id) !== source || source.reserved || !['falling', 'knocked'].includes(source.state) ||
           flight.remaining <= 0 || speed < 115) {
         this.cancel(source);
         continue;
@@ -48,12 +48,16 @@ export class ThrowCollisions {
           earliest = u;
         }
       }
+      // A wall may already have reflected the velocity this frame. Transfer
+      // momentum along the actual swept segment inside the activity area.
+      const sweptX = source.x - flight.x;
+      const sweptY = y - flight.y;
       flight.x = source.x;
       flight.y = y;
       if (!first) continue;
       const target = first;
-      const dir = source.vx >= 0 ? 1 : -1;
-      const slope = Math.max(-2, Math.min(2, source.vy / Math.max(1, Math.abs(source.vx))));
+      const dir = (sweptX || source.vx) >= 0 ? 1 : -1;
+      const slope = Math.max(-2, Math.min(2, sweptY / Math.max(0.01, Math.abs(sweptX))));
       cancelInteraction(target.profile.id);
       target.receiveHit(dir, Math.min(1.5, speed / 680), particles, getSize(target).height, slope);
       const transfer = Math.min(1, speed * 0.82 / Math.max(1, Math.hypot(target.vx, target.vy)));

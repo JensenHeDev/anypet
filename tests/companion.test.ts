@@ -82,8 +82,29 @@ test('export excludes all optional data by default, with independent opt-ins', (
   assert.equal('customLines' in plain, false);
   assert.equal('progress' in plain, false);
   assert.equal(packPet(profile, { original: true }).originalImageDataUrl, profile.originalImageDataUrl);
-  assert.equal(packPet(profile, { progress: true }).progress, profile.progress);
+  assert.deepEqual(packPet(profile, { progress: true }).progress, profile.progress);
   assert.deepEqual(packPet(profile, { lines: true }).customLines, profile.customLines);
+});
+
+test('every sharing option combination restricts nested fields, including future memory and settings', () => {
+  const privateFields = { memory: 'dummy-private', ai: { apiKey: 'dummy-private' } };
+  const growth = normalizeProgress({ points: 42 });
+  const profile = {
+    ...cat, ...privateFields, originalImageDataUrl: 'photo', customLines: ['line'],
+    eyes: { ...cat.eyes, ...privateFields },
+    poses: { idle: 'picture', ...privateFields },
+    progress: { ...growth, ...privateFields, counts: { ...growth.counts, ...privateFields } },
+  };
+  for (let bits = 0; bits < 8; bits++) {
+    const opts = { original: !!(bits & 1), lines: !!(bits & 2), progress: !!(bits & 4) };
+    const packed = JSON.parse(JSON.stringify(packPet(profile, opts)));
+    assert.equal(JSON.stringify(packed).includes('dummy-private'), false);
+    assert.equal(packed.originalImageDataUrl, opts.original ? 'photo' : undefined);
+    assert.deepEqual(packed.customLines, opts.lines ? ['line'] : undefined);
+    assert.deepEqual(packed.progress, opts.progress ? growth : undefined);
+    assert.deepEqual(packed.poses, { idle: 'picture' });
+    assert.deepEqual(packed.eyes, cat.eyes);
+  }
 });
 
 import { ToyManager, type ToyKind } from '../src/stage/ToyManager';
@@ -130,6 +151,44 @@ test('changing toys releases the previous pet and cancels drag', () => {
   assert.equal(toys.current?.held, undefined);
   toys.clear();
   assert.equal(other.reserved, false);
+});
+
+test('only a fresh chase can complete again, including reentrant updates and repeated releases', () => {
+  const pet = spawn();
+  const toys = new ToyManager();
+  const events: ToyKind[] = [];
+  const step = () => toys.update(1 / 45, 1280, 720, size, particles, (_, kind) => {
+    events.push(kind);
+    assert.notEqual(toys.current?.phase, 'chase');
+    step();
+  });
+  const run = (frames: number) => {
+    for (let i = 0; i < frames; i++) { step(); tick(pet); }
+  };
+  toys.place('food', pet, size, 1280, 720, 'ground');
+  run(8);
+  toys.place('box', pet, size, 1280, 720, 'ground');
+  toys.current!.age = 50;
+  run(1);
+  assert.equal(toys.current, undefined);
+  toys.place('ball', pet, size, 1280, 720, 'ground');
+  const ball = toys.current!;
+  toys.grab(ball.x, ball.y, 0);
+  run(60);
+  assert.deepEqual(events, []);
+  for (let i = 0; i < 2; i++) {
+    if (i) toys.grab(ball.x, ball.y, 1000);
+    toys.release(1100);
+    toys.release(1101);
+    run(45 * 12);
+    assert.equal(ball.phase, 'wait');
+    assert.equal(events.length, i + 1);
+  }
+  toys.place('food', pet, size, 1280, 720, 'ground');
+  run(45 * 8);
+  toys.place('box', pet, size, 1280, 720, 'ground');
+  run(45 * 8);
+  assert.deepEqual(events, ['ball', 'ball', 'food', 'box']);
 });
 
 test('a thrown pet can start a chain but cannot hit the same target twice', () => {

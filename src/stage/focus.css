@@ -1,0 +1,45 @@
+.pet-focus {
+  color: #c5cedd;
+  font-size: 12px;
+  line-height: 1.55;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgb(255 255 255 / 14%);
+}
+.focus-heading, .focus-duration, .pet-focus label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #f3f4f6;
+}
+.focus-heading, .focus-duration { justify-content: space-between; }
+.pet-focus label { cursor: pointer; min-height: 26px; }
+.pet-focus input { accent-color: #ffab72; margin: 0; }
+.pet-focus input[type=checkbox] { width: 15px; height: 15px; }
+.pet-focus .area-options { margin: 4px 0 6px; }
+.focus-duration { margin-bottom: 4px; flex-wrap: wrap; }
+.focus-duration input, .focus-duration button {
+  box-sizing: border-box;
+  border-radius: 8px;
+  padding: 0 10px;
+  min-height: 34px;
+  font: inherit;
+}
+.focus-duration input {
+  color-scheme: dark;
+  color: #fff;
+  background: #10131a;
+  border: 1px solid #8592a8;
+  width: 76px;
+}
+.focus-duration button {
+  color: #32190c;
+  background: #ffab72;
+  border: 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.focus-duration button:enabled:hover { background: #ffc29a; }
+.pet-focus button:disabled { opacity: 0.55; cursor: default; }
+.pet-focus :focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.pet-focus .focus-error { color: #ffb5aa; }

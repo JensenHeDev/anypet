@@ -1,14 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Check, Heart, PawPrint, Share2, X } from 'lucide-react';
-import type { PetProfile } from '../shared/types';
+import type { WardrobePet } from '../shared/types';
 import {
   activities, cleanLines, levelOf, levels, moods, moodOf, normalizeProgress, personality, traits,
   type Activity, type Personality, type ShareOptions,
 } from '../shared/companion';
+import MemoryPanel from './MemoryPanel';
 import './companion.css';
 
 interface Props {
-  pet: PetProfile;
+  pet: WardrobePet;
   share: boolean;
   close: () => void;
   notify: (text: string) => void;
@@ -20,6 +21,8 @@ export default function CompanionDialog({ pet, share, close, notify }: Props) {
   const [raw, setRaw] = useState((pet.customLines ?? []).join('\n'));
   const [options, setOptions] = useState<ShareOptions>({});
   const [busy, setBusy] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const pending = busy || updating;
   const [error, setError] = useState('');
   const [time, setTime] = useState(Date.now);
   const p = pet.progress ?? normalizeProgress();
@@ -28,7 +31,9 @@ export default function CompanionDialog({ pet, share, close, notify }: Props) {
   const invalid = lines.length > 10 || lines.some(s => s.length > 60);
   const days = Math.max(1, Math.floor((time - pet.createdAt) / 86400000) + 1);
 
-  useEffect(() => {
+  // Close while the element is still attached so Chromium restores focus
+  // to the wardrobe button that opened the profile.
+  useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
     const timer = window.setInterval(() => setTime(Date.now()), 1000);
@@ -56,22 +61,22 @@ export default function CompanionDialog({ pet, share, close, notify }: Props) {
     }
   };
   const fields = [
-    ['original', '原始照片', !!pet.originalImageDataUrl],
+    ['original', '原始照片', pet.hasOriginal],
     ['lines', '自定义台词', !!pet.customLines?.length],
-    ['progress', '亲密度与互动记录', !!pet.progress],
+    ['progress', '成长记录（亲密度、累计互动与心情）', !!pet.progress],
   ] as const;
 
   return (
     <dialog className="companion" ref={dialog} aria-labelledby="companion-title"
-      onCancel={ev => { ev.preventDefault(); if (!busy) close(); }}>
+      onCancel={ev => { ev.preventDefault(); if (!pending) close(); }}>
       <header>
-        <img src={pet.imageDataUrl} alt="" />
+        {pet.thumbnail && <img src={pet.thumbnail} alt="" />}
         <div>
           <small>{share ? '导出宠物分享包' : '宠物档案 · 陪伴第 ' + days + ' 天'}</small>
           <h2 id="companion-title">{pet.name}</h2>
         </div>
         {!share && <span className="mood"><PawPrint size={14} />{moods[moodOf(p, time)]}</span>}
-        <button aria-label="关闭" disabled={busy} onClick={close}><X size={18} /></button>
+        <button aria-label="关闭" disabled={pending} onClick={close}><X size={18} /></button>
       </header>
       <section>
         {share ? <>
@@ -84,8 +89,10 @@ export default function CompanionDialog({ pet, share, close, notify }: Props) {
               {label}{!available && <small>暂无</small>}
             </label>
           ))}
-          <p>{options.original ? '对方将能查看你上传的原始照片，请确认照片适合分享。' :
-            '分享前请检查桌宠形象本身是否包含私人信息。'}</p>
+          <p>勾选成长记录也不会导出七天互动、里程碑、记忆开关或伙伴关系。
+            {options.progress && '成长记录含上次互动日期和各项最近计分时间。'}</p>
+          <p>分享前请检查桌宠形象和姿态图本身是否包含私人信息。
+            {options.original && '对方也将能查看你上传的原始照片，请确认照片适合分享。'}</p>
         </> : <>
           <div className="bond">
             <h3><Heart size={15} fill="currentColor" /> Lv.{lv}　{levels[lv - 1].name}</h3>
@@ -97,6 +104,7 @@ export default function CompanionDialog({ pet, share, close, notify }: Props) {
           <div className="counts">{(Object.keys(activities) as Activity[]).map(key =>
             <div key={key}><strong>{p.counts[key]}</strong><small>{activities[key]}</small></div>
           )}</div>
+          <MemoryPanel pet={pet} now={time} busy={pending} setUpdating={setUpdating} />
           <h3>性格</h3>
           <div className="traits">{(Object.keys(traits) as Personality[]).map(key =>
             <button key={key} aria-pressed={trait === key} onClick={() => setTrait(key)}>
@@ -112,8 +120,8 @@ export default function CompanionDialog({ pet, share, close, notify }: Props) {
         {error && <p role="alert" className="error">{error}</p>}
       </section>
       <footer>
-        <button disabled={busy} onClick={close}>取消</button>
-        <button className="primary" disabled={busy || (!share && invalid)} onClick={() => void submit()}>
+        <button disabled={pending} onClick={close}>取消</button>
+        <button className="primary" disabled={pending || (!share && invalid)} onClick={() => void submit()}>
           {share ? <Share2 size={15} /> : <Check size={16} />}
           {busy ? '处理中…' : share ? '选择保存位置' : '保存档案'}
         </button>

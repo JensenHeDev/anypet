@@ -21,3 +21,8 @@ Thumbs.db
 .env.local
 .vscode/
 .idea/
+
+# Local progress for the Orca upgrade sessions
+/.upgrade-relay/
+/HANDOFF.md
+/.bench-user-*/

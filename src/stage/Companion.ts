@@ -1,5 +1,5 @@
-import { activities, levelOf, levels, moodOf, normalizeProgress, personality, record,
-  type Activity, type Mood, type Progress } from '../shared/companion';
+import { activities, levelOf, levels, moodOf, normalizeProgress, personality, record, withMood,
+  type Activity, type Mood, type Progress, type StageReaction } from '../shared/companion';
 import type { PetProfile } from '../shared/types';
 import type { PetEntity } from './PetEntity';
 
@@ -14,7 +14,8 @@ const lines = {
   nuzzle: ['挤一挤更暖和。', '蹭蹭好运！', '你也在这儿呀。'],
   wake: ['我梦见自己会飞。', '唔，刚才睡着了？', '伸个懒腰。'],
   sleep: ['借个角落眯一会儿。', '给我留点小零食……'],
-  idle: ['有点无聊，陪我玩吗？', '刚刚有朵云飘过。', '今天想玩点什么？'],
+  // Unscheduled chatter must not ask to play again after a refusal.
+  idle: ['发一会儿呆。', '刚刚有朵云飘过。', '我就在这儿陪你。'],
   hello: ['又见面啦！', '我来报到啦。'],
   curious: ['那是什么？', '让我看看。'],
   startled: ['慢一点嘛！', '吓我一跳！'],
@@ -104,8 +105,11 @@ export class Companion {
       mood = 'sad';
     }
     const action = event === 'double' ? 'poke' : event;
+    let completion: StageReaction['completion'];
     if (!pet.profile.clonedFrom && Object.hasOwn(activities, action)) {
-      this.progress = record(this.progress, action as Activity, now);
+      const key = action as Activity;
+      this.progress = record(this.progress, key, now);
+      completion = { action: key, count: this.progress.counts[key] };
     }
     const newLevel = levelOf(this.progress.points);
     const custom = pet.profile.customLines;
@@ -117,12 +121,12 @@ export class Companion {
       const index = this.nextCustom++;
       if (index % 2 === 0) text = custom[(index / 2) % custom.length];
     }
-    this.progress = { ...this.progress, mood, moodUntil: now + (event === 'sleep' ? 120000 : mood === 'angry' ? 20000 : 12000) };
+    this.progress = withMood(this.progress, mood, now);
     const candidates = lines[event].filter(s => s !== this.lastLine);
     if (!text || text === this.lastLine) text = candidates[Math.floor(Math.random() * candidates.length)];
     this.lastLine = text;
     this.nextAct = 14 + Math.random() * 18;
-    return { text, urgent: urgent || ['hug', 'ball', 'food', 'box'].includes(event), mood };
+    return { text, urgent: urgent || ['hug', 'ball', 'food', 'box'].includes(event), mood, completion };
   }
 
   public observe(pet: PetEntity, x: number, y: number, now: number): boolean {

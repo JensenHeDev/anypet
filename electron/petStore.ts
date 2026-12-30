@@ -1,63 +1,35 @@
 import { app } from 'electron';
-import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { finishImport, prepareImport } from './packCommit';
 import path from 'node:path';
 import {
-  AiCartoonSettings,
+  AiChange, AiChangeResult, AiStatus,
   AppStatePayload,
   GlobalSettings,
-  PetPoseKey,
-  PetPoseSprites,
   PetProfile,
   PetReminderRule,
+  RecoveryInfo,
 } from '../src/shared/types';
-import { normalizeProgress, personality, type Progress } from '../src/shared/companion';
+import {
+  activities, moods, normalizeProgress, personality, record, withMood,
+  type Activity, type Progress, type StageReaction,
+} from '../src/shared/companion';
+import {
+  changeMemoryOptions, earnedMilestones, emptyMemory, localDay, recentMemory, recordMemory,
+  type MemoryOptions, type Milestone, type PetMemory,
+} from '../src/shared/memory';
 import { createStarterPets } from './starterPets';
-
-const POSE_KEYS: PetPoseKey[] = ['idle', 'walk', 'sleep', 'happy'];
-
-interface StoredPetMeta
-  extends Omit<PetProfile, 'imageDataUrl' | 'poses' | 'originalImageDataUrl' | 'progress'> {
-  imageFile: string;
-  poseFiles?: Partial<Record<PetPoseKey, string>>;
-  originalImageFile?: string;
-}
-
-interface StoredStateFile {
-  pets: StoredPetMeta[];
-  settings: GlobalSettings;
-}
-
-export const DEFAULT_AI_CARTOON: AiCartoonSettings = {
-  provider: 'volcengine',
-  apiKey: '',
-  baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-  model: 'doubao-seedream-5-0-260128',
-};
-
-function normalizeAiCartoonSettings(
-  saved?: Partial<AiCartoonSettings> | null
-): AiCartoonSettings {
-  if (!saved) return { ...DEFAULT_AI_CARTOON };
-  let provider = saved.provider;
-  if (!provider) {
-    if (
-      saved.baseUrl?.includes('googleapis.com') ||
-      saved.model?.toLowerCase().startsWith('gemini')
-    ) {
-      provider = 'gemini';
-    } else if (saved.baseUrl?.includes('dashscope')) {
-      provider = 'dashscope';
-    } else {
-      provider = DEFAULT_AI_CARTOON.provider;
-    }
-  }
-  return {
-    provider,
-    apiKey: saved.apiKey ?? '',
-    baseUrl: saved.baseUrl ?? DEFAULT_AI_CARTOON.baseUrl,
-    model: saved.model ?? DEFAULT_AI_CARTOON.model,
-  };
-}
+import { AiCredentials, type KeyProtection } from './aiCredentials';
+import { loadImage, VerifiedImages } from './petImages';
+import { entry, openDirectory, readRegular, StoreError, writeVerified } from './storeFiles';
+import { assertCurrentIndex, isRecord, loadPets, readIndex, type WardrobeIndex } from './wardrobe';
+import { addSharedGame, memoryFor, MemoryStore } from './memoryStore';
+import { DailyInvitations } from './invitations';
+import { DraftStore } from './draftStore';
+import {
+  clearSnapshots, commitWardrobe, decodeGrowth, finishRestore, growthOf,
+  hasGrowthHistory, hasRecoveryFiles, listSnapshots, restoreGrowth, restoreMemory, restoreSnapshot, syncMemory,
+} from './snapshots';
 
 export const DEFAULT_REMINDERS: PetReminderRule[] = [
   {
@@ -99,7 +71,6 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   groundOffset: 0,
   petInteractionsEnabled: true,
   movementMode: 'roam',
-  aiCartoon: { ...DEFAULT_AI_CARTOON },
   lastStowedPetIds: [],
   autoLaunch: false,
   bubblesEnabled: true,
@@ -108,345 +79,548 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   autoDownloadUpdate: false,
 };
 
+function retainMissingReferences(previous: PetProfile, edited: PetProfile) {
+  const missing = previous.missingImages?.filter(key => key === 'main' ? !edited.imageDataUrl
+    : key === 'original' ? !edited.originalImageDataUrl : !edited.poses?.[key]);
+  if (missing?.length) edited.missingImages = missing;
+  else delete edited.missingImages;
+}
+
 export class PetStore {
-  private baseDir: string;
-  private petsDir: string;
-  private stateFile: string;
-  private progressFile: string;
+  readonly drafts: DraftStore;
+  readonly invitations: DailyInvitations;
+  private readonly credentials: AiCredentials;
+  private readonly baseDir: string;
+  private readonly legacyDir: string;
+  private readonly version: string;
   private progressTimer?: ReturnType<typeof setTimeout>;
+  private progressReadable = true;
+  private progressBytes?: Buffer;
+  private memory = new MemoryStore();
+  private memoryDay?: string;
   private state: AppStatePayload | null = null;
+  private index: WardrobeIndex | null = null;
+  private verified = new VerifiedImages();
+  private paused = false;
+  private failure?: StoreError;
+  private openedCurrentDirectory = false;
 
-  constructor() {
-    this.baseDir = path.join(app.getPath('userData'), 'anypet-data');
-    this.petsDir = path.join(this.baseDir, 'pets');
-    this.stateFile = path.join(this.baseDir, 'state.json');
-    this.progressFile = path.join(this.baseDir, 'progress.json');
-    this.migrateLegacyDataIfNeeded();
+  constructor(paths = {
+    userData: app.getPath('userData'), appData: app.getPath('appData'), version: app.getVersion(),
+  }, protection?: KeyProtection, monotonic?: () => number) {
+    this.credentials = new AiCredentials(protection);
+    this.baseDir = path.join(paths.userData, 'anypet-data');
+    this.drafts = new DraftStore(this.baseDir);
+    this.invitations = new DailyInvitations(this.baseDir, this, monotonic);
+    this.legacyDir = path.join(paths.appData, 'anypet-desktop', 'anypet-data');
+    this.version = paths.version;
   }
 
-  private migrateLegacyDataIfNeeded(): void {
-    if (fs.existsSync(this.stateFile)) return;
-    const legacyDir = path.join(app.getPath('appData'), 'anypet-desktop', 'anypet-data');
-    if (
-      path.resolve(legacyDir).toLowerCase() === path.resolve(this.baseDir).toLowerCase()
-    ) {
-      return;
+  // Only the open picker needs counts, and only for its visible candidates.
+  public partnerCounts(id: string): [string, number][] | null {
+    if (this.paused) return null;
+    const { pets, settings } = this.loadState();
+    const active = new Set(pets.filter(p => p.active && p.imageDataUrl && !p.clonedFrom).map(p => p.id));
+    if (settings.lockedClickThrough || !active.has(id) || !this.progressReadable || !this.memory.data) return null;
+    this.index = this.refreshMemory(this.baseDir, this.index!, Date.now());
+    const result: [string, number][] = [];
+    for (const { first, second, games } of this.memory.data.partnerships ?? []) {
+      const other = first === id ? second : second === id ? first : undefined;
+      if (other && active.has(other)) result.push([other, games]);
     }
-    if (!fs.existsSync(path.join(legacyDir, 'state.json'))) return;
+    return result;
+  }
+
+  public recordReaction(id: string, reaction: StageReaction): Progress | undefined {
+    return this.acceptReaction(id, reaction)?.progress;
+  }
+
+  public recordCatch(id: string, partnerId: string, reaction: StageReaction) {
+    if (this.paused || typeof partnerId !== 'string' || partnerId === id ||
+        reaction?.completion?.action !== 'ball' ||
+        !this.loadState().pets.some(p => p.id === partnerId && p.active && p.imageDataUrl && !p.clonedFrom)) return;
+    return this.acceptReaction(id, reaction, partnerId);
+  }
+
+  // Only the active main pet can report a completion. The renderer supplies
+  // neither points nor dates. A replay, gap or stale counter is a no-op.
+  private acceptReaction(id: string, reaction: StageReaction, partnerId?: string):
+    { progress: Progress; games?: number } | undefined {
+    if (this.paused || !isRecord(reaction) || typeof reaction.mood !== 'string' ||
+        !Object.hasOwn(moods, reaction.mood)) return;
+    const { pets, settings } = this.loadState();
+    const pet = pets.find(p => p.id === id && p.active && p.imageDataUrl && !p.clonedFrom);
+    if (!pet || !this.progressReadable) return;
+    const now = Date.now();
+    const before = normalizeProgress(pet.progress);
+    const { completion, mood } = reaction;
+    if (completion === undefined) return { progress: this.saveProgress(id, withMood(before, mood, now))! };
+    if (settings.lockedClickThrough || !isRecord(completion) || typeof completion.action !== 'string' ||
+        !Object.hasOwn(activities, completion.action) || !Number.isSafeInteger(completion.count) ||
+        completion.count !== before.counts[completion.action] + 1) return;
+    const { action } = completion;
+    const after = withMood(record(before, action, now), mood, now);
+    const recording = this.memory.data && Object.hasOwn(this.memory.data.pets, id) && this.memory.data.pets[id].recording;
+    if (!this.memory.data || (!recording && !partnerId)) {
+      return { progress: this.saveProgress(id, after)! };
+    }
+
     try {
-      fs.mkdirSync(this.baseDir, { recursive: true });
-      fs.cpSync(legacyDir, this.baseDir, { recursive: true });
-    } catch (err) {
-      console.warn('[AnyPet] Legacy data migration skipped:', err);
+      const current = this.memoryAt(id, now)!;
+      const history = current.recording ? recordMemory(current, action, now,
+        earnedMilestones(before, after, action, now, current.milestones)) : undefined;
+      const next = this.updatedMemory(id, history, now);
+      // Use the same verified commit as growth. A crash cannot split a
+      // successful return into two plays, even with recent history disabled.
+      const games = partnerId ? addSharedGame(next, id, partnerId) : undefined;
+      const data = Buffer.from(JSON.stringify({ ...growthOf(pets), [id]: after }));
+      this.memory.commitInteraction(this.baseDir, next, this.progressBytes, data, () => this.writeProgress(data));
+      pet.progress = after;
+      return { progress: after, games };
+    } catch {
+      console.warn('[AnyPet] 本次互动未能保存，请检查存档和磁盘空间。');
     }
   }
 
-  private ensureDirs(): void {
-    fs.mkdirSync(this.petsDir, { recursive: true });
-  }
-
-  private writeDataUrlToFile(petId: string, dataUrl: string): string {
-    this.ensureDirs();
-    const isSvg = dataUrl.startsWith('data:image/svg+xml');
-    const isJpeg = dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg');
-    const ext = isSvg ? 'svg' : isJpeg ? 'jpg' : 'png';
-    const fileName = `${petId}.${ext}`;
-    const filePath = path.join(this.petsDir, fileName);
-
-    const commaIdx = dataUrl.indexOf(',');
-    const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-    fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
-
-    // Clean up alternate extensions if pet image format changed
-    for (const altExt of ['png', 'jpg', 'svg']) {
-      if (altExt === ext) continue;
-      const altPath = path.join(this.petsDir, `${petId}.${altExt}`);
-      if (fs.existsSync(altPath)) {
-        try {
-          fs.unlinkSync(altPath);
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    return fileName;
-  }
-
-  private readFileToDataUrl(fileName: string): string | null {
-    const filePath = path.join(this.petsDir, fileName);
-    if (!fs.existsSync(filePath)) return null;
-    const buf = fs.readFileSync(filePath);
-    const lower = fileName.toLowerCase();
-    const mime = lower.endsWith('.svg')
-      ? 'image/svg+xml'
-      : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
-      ? 'image/jpeg'
-      : 'image/png';
-    return `data:${mime};base64,${buf.toString('base64')}`;
-  }
-
-  private removePetImageFiles(id: string): void {
-    for (const ext of ['png', 'jpg', 'svg']) {
-      const p = path.join(this.petsDir, `${id}.${ext}`);
-      if (fs.existsSync(p)) {
-        try {
-          fs.unlinkSync(p);
-        } catch {
-          // ignore
-        }
-      }
-      const origPath = path.join(this.petsDir, `${id}__orig.${ext}`);
-      if (fs.existsSync(origPath)) {
-        try {
-          fs.unlinkSync(origPath);
-        } catch {
-          // ignore
-        }
-      }
-      for (const poseKey of POSE_KEYS) {
-        const posePath = path.join(this.petsDir, `${id}__pose_${poseKey}.${ext}`);
-        if (fs.existsSync(posePath)) {
-          try {
-            fs.unlinkSync(posePath);
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
-  }
-
-  // The stage sends only completed events. Never re-encode pet images for these updates.
+  // Mood-only changes and pets without recording retain the batched writer.
   public saveProgress(id: string, progress: Progress): Progress | undefined {
+    if (this.paused) return;
     const pet = this.loadState().pets.find(p => p.id === id && !p.clonedFrom);
-    if (!pet) return;
+    if (!pet || !this.progressReadable) return;
     pet.progress = normalizeProgress(progress);
     if (!this.progressTimer) this.progressTimer = setTimeout(() => this.flushProgress(), 2500);
     return pet.progress;
   }
 
+  private writeProgress(data: Buffer): void {
+    assertCurrentIndex(this.baseDir, this.index!);
+    const file = path.join(this.baseDir, 'progress.json');
+    const onDisk = entry(file) ? readRegular(file) : undefined;
+    if (onDisk ? !this.progressBytes?.equals(onDisk) : this.progressBytes) {
+      this.progressReadable = false;
+      this.state!.progressUnavailable = true;
+      throw new StoreError('changed');
+    }
+    writeVerified(file, data, bytes => JSON.parse(bytes.toString()));
+    this.progressBytes = data;
+  }
+
   public flushProgress(): void {
     clearTimeout(this.progressTimer);
     this.progressTimer = undefined;
-    if (!this.state) return;
-    const entries = this.state.pets.filter(p => !p.clonedFrom && p.progress).map(p => [p.id, p.progress]);
+    if (this.paused || !this.state || !this.index || !this.progressReadable) return;
     try {
-      const tmp = this.progressFile + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(entries)), 'utf8');
-      fs.renameSync(tmp, this.progressFile);
-    } catch (err) {
-      console.warn('[AnyPet] Could not save progress', err);
+      this.memory.finishInteraction(this.baseDir);
+      const growth = growthOf(this.state.pets);
+      if (!Object.keys(growth).length && !this.progressBytes) return;
+      const data = Buffer.from(JSON.stringify(growth));
+      if (this.progressBytes?.equals(data)) return;
+      this.writeProgress(data);
+    } catch {
+      console.warn('[AnyPet] 成长记录未能保存。');
     }
   }
 
-  private persistState(payload: AppStatePayload): void {
-    this.ensureDirs();
-    const stored: StoredStateFile = {
-      settings: payload.settings,
-      pets: payload.pets.map((pet) => {
-        const imageFile = this.writeDataUrlToFile(pet.id, pet.imageDataUrl);
-        let poseFiles: Partial<Record<PetPoseKey, string>> | undefined;
-        if (pet.poses) {
-          const nextPoseFiles: Partial<Record<PetPoseKey, string>> = {};
-          for (const poseKey of POSE_KEYS) {
-            const poseUrl = pet.poses[poseKey];
-            if (poseUrl) {
-              nextPoseFiles[poseKey] = this.writeDataUrlToFile(`${pet.id}__pose_${poseKey}`, poseUrl);
-            }
-          }
-          if (Object.keys(nextPoseFiles).length > 0) {
-            poseFiles = nextPoseFiles;
-          }
-        } else {
-          // Remove stale pose files if pet was restored to single-frame image
-          for (const poseKey of POSE_KEYS) {
-            for (const ext of ['png', 'jpg', 'svg']) {
-              const stale = path.join(this.petsDir, `${pet.id}__pose_${poseKey}.${ext}`);
-              if (fs.existsSync(stale)) {
-                try {
-                  fs.unlinkSync(stale);
-                } catch {
-                  // ignore
-                }
-              }
-            }
-          }
+  private loadProgress(dir: string, pets: PetProfile[]): void {
+    const file = path.join(dir, 'progress.json');
+    this.progressReadable = true;
+    this.progressBytes = undefined;
+    try {
+      if (!entry(file)) {
+        // Pre-growth saves and pets that have never interacted legitimately
+        // have no file. A matching historical record proves otherwise.
+        if (hasGrowthHistory(dir, pets)) {
+          throw new StoreError('invalid-progress');
         }
-        let originalImageFile: string | undefined;
-        if (!pet.clonedFrom && pet.originalImageDataUrl) {
-          originalImageFile = this.writeDataUrlToFile(`${pet.id}__orig`, pet.originalImageDataUrl);
+        return;
+      }
+      this.progressBytes = readRegular(file);
+      const records = decodeGrowth(this.progressBytes);
+      for (const pet of pets) {
+        if (!pet.clonedFrom && Object.hasOwn(records, pet.id)) {
+          pet.progress = records[pet.id];
         }
-        const {
-          progress: _omitProgress,
-          imageDataUrl: _omit,
-          poses: _omitPoses,
-          originalImageDataUrl: _omitOrig,
-          ...rest
-        } = pet;
-        return {
-          ...rest,
-          imageFile,
-          ...(poseFiles ? { poseFiles } : {}),
-          ...(originalImageFile ? { originalImageFile } : {}),
-        };
-      }),
+      }
+    } catch {
+      // In particular, before-quit must not replace malformed data with {}.
+      this.progressReadable = false;
+      console.warn('[AnyPet] 成长记录无法读取，已暂停写入成长数据。');
+    }
+  }
+
+  // No midnight timer. Recheck the local date on first use after sleep, a
+  // timezone change or a clock correction, including for pets in storage.
+  private refreshMemory(dir: string, index: WardrobeIndex, now: number) {
+    this.memory.finishInteraction(dir);
+    if (!index.memoryVersion || this.memoryDay === localDay(now)) return index;
+    const refreshed = syncMemory(dir, index, this.memory, now);
+    this.memoryDay = localDay(now);
+    return refreshed;
+  }
+
+  public getMemory(id: string): PetMemory | undefined {
+    return this.memoryAt(id, Date.now());
+  }
+
+  private memoryAt(id: string, now: number): PetMemory | undefined {
+    const { pets } = this.loadState();
+    if (!this.memory.data || !pets.some(p => p.id === id && !p.clonedFrom)) return;
+    if (!this.paused) this.index = this.refreshMemory(this.baseDir, this.index!, now);
+    const entries = this.memory.data.pets;
+    return Object.hasOwn(entries, id) ? structuredClone(recentMemory(entries[id], now)) : emptyMemory();
+  }
+
+  private updatedMemory(id: string, next: PetMemory | undefined, now: number) {
+    if (this.paused || !this.index || !this.memory.data) throw new StoreError('paused');
+    assertCurrentIndex(this.baseDir, this.index);
+    const data = memoryFor(this.index.pets, this.memory.data, now);
+    if (next) data.pets = { ...data.pets, [id]: next };
+    return data;
+  }
+
+  private saveMemory(id: string, next: PetMemory, now: number): PetMemory {
+    this.memory.save(this.baseDir, this.updatedMemory(id, next, now));
+    return structuredClone(this.memory.data!.pets[id]);
+  }
+
+  public setMemoryOptions(id: string, options: Partial<MemoryOptions>): PetMemory | undefined {
+    const now = Date.now();
+    const current = this.memoryAt(id, now);
+    if (!current) return;
+    const saved = this.saveMemory(id, changeMemoryOptions(current, options), now);
+    if (!saved.invitations) this.invitations.cancel(id);
+    return saved;
+  }
+
+  public recordMemory(id: string, action: Activity, earned: Milestone[] = []): PetMemory | undefined {
+    if (this.paused) return;
+    const now = Date.now();
+    const current = this.memoryAt(id, now);
+    if (!current?.recording) return;
+    return this.saveMemory(id, recordMemory(current, action, now, earned), now);
+  }
+
+  public clearMemory(id: string): void {
+    if (this.paused) throw new StoreError('paused');
+    if (!this.loadState().pets.some(p => p.id === id && !p.clonedFrom)) return;
+    if (!this.memory.data) throw new StoreError('invalid-memory');
+    this.memory.finishInteraction(this.baseDir);
+    this.finishErasure(id);
+  }
+
+  private finishErasure(id: string) {
+    this.invitations.cancel(id);
+    try {
+      this.index = syncMemory(this.baseDir, this.index!, this.memory, Date.now(), id);
+    } catch (error) {
+      // A durable deletion must finish before a stale writer can rotate the
+      // old generations or reintroduce the removed pet.
+      this.state = this.index = null;
+      this.paused = true;
+      this.failure = new StoreError('io');
+      throw error;
+    }
+  }
+
+  private persistState(payload: AppStatePayload, forgetMemoryOf?: string,
+    importing?: { beforeSnapshot: (name: string) => void; beforeIndex: () => void }): void {
+    if (this.paused || !this.state || !this.index) throw new StoreError('paused');
+    if (forgetMemoryOf && !this.memory.data) throw new StoreError('invalid-memory');
+    if (!importing) this.index = this.refreshMemory(this.baseDir, this.index, Date.now());
+    this.index = commitWardrobe(this.baseDir, payload, this.version, this.verified, this.memory, {
+      index: this.index, pets: this.state.pets, forgetMemoryOf, importing,
+      growth: this.progressReadable ? growthOf(this.state.pets) : null,
+    });
+    if (forgetMemoryOf) this.finishErasure(forgetMemoryOf);
+    this.invitations.stateChanged(payload);
+    for (const pet of payload.pets) delete pet.originalImageDataUrl;
+    if (!this.progressReadable) payload.progressUnavailable = true;
+    if (!this.memory.data) payload.memoryUnavailable = true;
+  }
+
+  get recoveryDirectory(): string {
+    if (!this.openedCurrentDirectory && entry(this.legacyDir)?.isDirectory()) return this.legacyDir;
+    return entry(this.baseDir)?.isDirectory() ? this.baseDir : path.dirname(this.baseDir);
+  }
+
+  get recovering(): boolean { return this.paused; }
+  get recoveryBlocked(): boolean { return !this.state; }
+
+  public beginRecovery(): RecoveryInfo {
+    this.invitations.cancel();
+    if (this.progressTimer) this.flushProgress();
+    if (this.index && !this.paused) this.index = this.refreshMemory(this.baseDir, this.index, Date.now());
+    this.paused = true;
+    const blocked = !this.state;
+    const canRestore = !blocked || this.failure?.code === 'missing-index' || this.failure?.code === 'invalid-index';
+    const snapshots = listSnapshots(this.baseDir, this.state?.pets);
+    return {
+      snapshots: snapshots.map(p => ({ ...p, canRestore: canRestore && p.canRestore })),
+      blocked, error: this.failure?.message,
+      canClear: !blocked && hasRecoveryFiles(this.baseDir),
+      progressUnavailable: !blocked && !this.progressReadable,
+      memoryUnavailable: !blocked && !this.memory.data,
     };
-    fs.writeFileSync(this.stateFile, JSON.stringify(stored, null, 2), 'utf8');
+  }
+
+  public closeRecovery(): void {
+    if (this.state) this.paused = false;
+  }
+
+  public clearRecovery(): void {
+    if (!this.paused || !this.index || !this.state) throw new StoreError('paused');
+    try {
+      this.index = clearSnapshots(this.baseDir, this.index);
+    } catch (error) {
+      // Clearing may already have detached previousIndex. Never carry a stale
+      // writer across a partial collection or an externally replaced index.
+      this.state = this.index = null;
+      this.failure = new StoreError('io');
+      throw error;
+    }
+  }
+
+  public recover(action: 'retry' | 'restore' | 'growth' | 'memory' | 'reset-memory', id?: string): AppStatePayload {
+    if (!this.paused) throw new StoreError('paused');
+    if (action !== 'retry') {
+      const points = this.beginRecovery().snapshots;
+      const selected = points.find(p => p.id === id);
+      if (action === 'memory' || action === 'reset-memory') {
+        if (!this.state || !this.index || this.memory.data) throw new StoreError('invalid-memory');
+        if (action === 'memory' ? !selected : id !== undefined || points.some(p => p.memoryCount !== undefined)) {
+          throw new StoreError('invalid-snapshot');
+        }
+        restoreMemory(this.baseDir, selected?.id, this.index, this.memory);
+        delete this.state.memoryUnavailable;
+        this.paused = false;
+        return this.state;
+      }
+      if (!selected) throw new StoreError('invalid-snapshot');
+      const file = path.join(this.baseDir, 'progress.json');
+      if (this.index) {
+        const bytes = entry(file) ? readRegular(file) : undefined;
+        if (bytes ? !this.progressBytes?.equals(bytes) : this.progressBytes) throw new StoreError('changed');
+      }
+      if (action === 'growth') {
+        if (!this.state || !this.index || this.progressReadable) throw new StoreError('invalid-progress');
+        restoreGrowth(this.baseDir, selected.id, this.index, this.state.pets);
+        this.loadProgress(this.baseDir, this.state.pets);
+        if (!this.progressReadable) throw new StoreError('invalid-progress');
+        delete this.state.progressUnavailable;
+        this.paused = false;
+        return this.state;
+      } else {
+        if (!selected.canRestore) throw new StoreError('invalid-snapshot');
+        try {
+          restoreSnapshot(this.baseDir, selected.id, this.version, this.index,
+            this.state && this.progressReadable ? growthOf(this.state.pets) : null,
+            this.memory,
+            (raw, pets) => this.normalizeState(raw, pets));
+        } catch (error) {
+          // A restore marker may already be durable. Only a fresh read may
+          // resume writing, including when the user closes the window.
+          this.state = this.index = null;
+          this.failure = new StoreError('io');
+          throw error;
+        }
+      }
+    }
+    if (action === 'retry' && this.openedCurrentDirectory &&
+        (!entry(this.baseDir) || !entry(path.join(this.baseDir, 'state.json')))) {
+      // Do not reinterpret a manually moved, previously populated store as
+      // first run or silently import a stale copy during a recovery retry.
+      this.state = this.index = null;
+      this.failure = new StoreError('missing-index');
+      throw this.failure;
+    }
+    this.state = this.index = null;
+    const loaded = this.readState();
+    this.paused = false;
+    return loaded;
   }
 
   public loadState(): AppStatePayload {
     if (this.state) return this.state;
+    if (this.paused) throw new StoreError('paused');
+    return this.readState();
+  }
 
-    this.ensureDirs();
-    if (!fs.existsSync(this.stateFile)) {
-      const initial: AppStatePayload = {
-        pets: createStarterPets(),
-        settings: {
-          ...DEFAULT_SETTINGS,
-          lastSeenVersion: app.getVersion(),
-        },
-      };
-      this.persistState(initial);
-      this.state = initial;
-      return this.state;
-    }
+  public aiStatus(): AiStatus {
+    this.loadState();
+    return this.credentials.status(this.index!);
+  }
 
+  public changeAi(change: AiChange): AiChangeResult {
+    if (this.paused || !this.index) return { ok: false, error: '存档暂停时无法修改配置。' };
     try {
-      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as StoredStateFile;
-      const pets: PetProfile[] = [];
-      for (const meta of raw.pets ?? []) {
-        const dataUrl = this.readFileToDataUrl(meta.imageFile);
-        if (!dataUrl) continue;
-        let poses: PetPoseSprites | undefined;
-        if (meta.poseFiles) {
-          const loadedPoses: PetPoseSprites = {};
-          for (const poseKey of POSE_KEYS) {
-            const pf = meta.poseFiles[poseKey];
-            if (!pf) continue;
-            const poseDataUrl = this.readFileToDataUrl(pf);
-            if (poseDataUrl) {
-              loadedPoses[poseKey] = poseDataUrl;
-            }
-          }
-          if (Object.keys(loadedPoses).length > 0) {
-            poses = loadedPoses;
-          }
-        }
-        const originalImageDataUrl = meta.originalImageFile
-          ? this.readFileToDataUrl(meta.originalImageFile) ?? undefined
-          : undefined;
-        const {
-          imageFile: _omit,
-          poseFiles: _omitPoseFiles,
-          originalImageFile: _omitOrigFile,
-          ...rest
-        } = meta;
-        pets.push({
-          ...rest,
-          imageDataUrl: dataUrl,
-          ...(poses ? { poses } : {}),
-          ...(originalImageDataUrl ? { originalImageDataUrl } : {}),
-        });
-      }
-      const mainCandidates = pets.filter((p) => !p.clonedFrom && !p.name.endsWith(' 分身'));
-      const sanitizedPets: PetProfile[] = [];
-      let needsPersist = false;
-
-      for (const pet of pets) {
-        if (pet.clonedFrom) {
-          if (!pet.active) {
-            this.removePetImageFiles(pet.id);
-            needsPersist = true;
-            continue;
-          }
-          sanitizedPets.push(pet);
-          continue;
-        }
-
-        if (pet.name.endsWith(' 分身')) {
-          const baseName = pet.name.replace(/( 分身)+$/, '');
-          const matchedMain = mainCandidates.find(
-            (m) => m.name === baseName && m.imageDataUrl === pet.imageDataUrl
-          );
-          if (matchedMain) {
-            needsPersist = true;
-            if (!pet.active) {
-              this.removePetImageFiles(pet.id);
-              continue;
-            }
-            sanitizedPets.push({ ...pet, clonedFrom: matchedMain.id });
-            continue;
-          }
-        }
-
-        sanitizedPets.push(pet);
-      }
-
-      // An unreadable progress file must never reset a user's wardrobe.
-      try {
-        if (fs.existsSync(this.progressFile)) {
-          const records = JSON.parse(fs.readFileSync(this.progressFile, 'utf8'));
-          for (const pet of sanitizedPets) {
-            if (!pet.clonedFrom && records?.[pet.id]) pet.progress = normalizeProgress(records[pet.id]);
-          }
-        }
-      } catch (err) {
-        console.warn('[AnyPet] Could not read progress', err);
-      }
-      for (const pet of sanitizedPets) pet.personality = personality(pet);
-      const loadedState: AppStatePayload = {
-        pets: sanitizedPets,
-        settings: {
-          ...DEFAULT_SETTINGS,
-          ...(raw.settings ?? {}),
-          aiCartoon: normalizeAiCartoonSettings(raw.settings?.aiCartoon),
-          bubblesEnabled: raw.settings?.bubblesEnabled ?? true,
-          autoLaunch: raw.settings?.autoLaunch ?? false,
-          lastStowedPetIds: Array.isArray(raw.settings?.lastStowedPetIds)
-            ? raw.settings!.lastStowedPetIds
-            : [],
-          reminders: Array.isArray(raw.settings?.reminders)
-            ? raw.settings!.reminders
-            : DEFAULT_REMINDERS.map((r) => ({ ...r })),
-          lastSeenVersion:
-            typeof raw.settings?.lastSeenVersion === 'string' &&
-            raw.settings.lastSeenVersion.trim()
-              ? raw.settings.lastSeenVersion.trim()
-              : undefined,
-          starPromptDismissed: raw.settings?.starPromptDismissed ?? false,
-          autoDownloadUpdate: raw.settings?.autoDownloadUpdate ?? false,
-        },
-      };
-      if (needsPersist) {
-        this.persistState(loadedState);
-      }
-      this.state = loadedState;
-      return this.state;
+      this.index = this.credentials.change(this.baseDir, this.index, change);
+      return { ok: true, status: this.aiStatus() };
     } catch {
-      const fallback: AppStatePayload = {
-        pets: createStarterPets(),
-        settings: {
-          ...DEFAULT_SETTINGS,
-          lastSeenVersion: app.getVersion(),
-        },
-      };
-      this.persistState(fallback);
-      this.state = fallback;
-      return this.state;
+      return { ok: false, error: '配置未更改。请检查接口地址、重新输入密钥或选择仅本次使用。' };
     }
   }
 
-  public upsertPet(pet: PetProfile): { state: AppStatePayload; isNewOrActivated: boolean } {
+  public aiForRequest() {
+    if (this.index && !this.paused) return this.credentials.forRequest(this.index);
+  }
+
+  public hasOriginal(pet: PetProfile): boolean {
+    return !pet.clonedFrom && !pet.missingImages?.includes('original') &&
+      !!this.index?.pets.find(p => p.id === pet.id)?.originalImageFile;
+  }
+
+  // Only editor and opt-in export requests materialize the selected original.
+  // Neither the live profile nor future broadcasts retain its bytes.
+  public petDetails(id: string, original: boolean): PetProfile | null {
+    if (this.paused || typeof id !== 'string') return null;
+    const { pets } = this.loadState();
+    const found = pets.find(p => p.id === id);
+    const pet = found?.clonedFrom ? pets.find(p => p.id === found.clonedFrom) : found;
+    if (!pet?.imageDataUrl) return null;
+    const file = original && this.index?.pets.find(p => p.id === pet.id)?.originalImageFile;
+    if (!file) return pet;
+    try {
+      return { ...pet, originalImageDataUrl: loadImage(path.join(this.baseDir, 'pets'), file, this.verified) };
+    } catch {
+      if (!pet.missingImages?.includes('original')) {
+        pet.missingImages = [...(pet.missingImages ?? []), 'original'];
+      }
+      return pet;
+    }
+  }
+
+  private readState(): AppStatePayload {
+    try {
+      this.verified = new VerifiedImages();
+      this.memory = new MemoryStore();
+      this.memoryDay = undefined;
+      const { state, index } = openDirectory(this.baseDir, this.legacyDir, (dir, firstRun) => {
+        if (dir === this.baseDir) this.openedCurrentDirectory = true;
+        if (firstRun) {
+          const initial = {
+            pets: createStarterPets(),
+            settings: { ...DEFAULT_SETTINGS, lastSeenVersion: this.version },
+          };
+          return { state: initial, index: commitWardrobe(dir, initial, this.version, this.verified, this.memory) };
+        }
+
+        const index = readIndex(dir);
+        finishImport(dir, index);
+        this.memory.open(dir, index);
+        const restored = finishRestore(dir, index, this.memory);
+        const raw = restored.forgetMemoryOf
+          ? syncMemory(dir, restored, this.memory, Date.now()) : restored;
+        const deferOriginals = !!raw.schemaVersion && raw.savedByVersion === this.version;
+        const pets = loadPets(dir, raw, true, this.verified, deferOriginals);
+        this.loadProgress(dir, pets);
+        const loaded = this.normalizeState(raw, pets);
+        // One schema step, committed last. Retrying a failed upgrade reads the
+        // exact same unversioned wardrobe, without re-importing any pets.
+        const migrate = this.memory.data && this.progressReadable && !pets.some(p => p.missingImages) &&
+          (!raw.schemaVersion || !raw.memoryVersion || raw.savedByVersion !== this.version || loaded.pets.length !== pets.length ||
+           loaded.pets.some((p, i) => p.clonedFrom !== pets[i].clonedFrom));
+        // Opening legacy credentials may replace the index. On a version
+        // jump, defer that write until the wardrobe recovery point is durable.
+        const openCredentials = (source: WardrobeIndex) => this.credentials.open(dir, source);
+        const committed = migrate
+          ? commitWardrobe(dir, loaded, this.version, this.verified, this.memory, {
+            index: raw, growth: growthOf(pets), openCredentials, ...(deferOriginals && { pets }),
+          }) : openCredentials(raw);
+        return { state: loaded, index: this.refreshMemory(dir, committed, Date.now()) };
+      });
+      for (const pet of state.pets) delete pet.originalImageDataUrl;
+      this.index = index;
+      this.openedCurrentDirectory = true;
+      this.state = state;
+      this.failure = undefined;
+      return state;
+    } catch (error) {
+      this.failure = error instanceof StoreError ? error : new StoreError('io');
+      throw this.failure;
+    }
+  }
+
+  private normalizeState(raw: WardrobeIndex, pets: PetProfile[]): AppStatePayload {
+    const mainCandidates = pets.filter((p) => !p.clonedFrom && !p.name.endsWith(' 分身'));
+    const sanitizedPets: PetProfile[] = [];
+
+    for (const pet of pets) {
+      if (pet.clonedFrom) {
+        if (!pet.active) {
+          continue;
+        }
+        sanitizedPets.push(pet);
+        continue;
+      }
+
+      // Only infer a legacy clone if there is no independent profile to lose.
+      if (!raw.schemaVersion && pet.name.endsWith(' 分身') && !pet.missingImages && this.progressReadable &&
+          this.memory.data && !Object.hasOwn(this.memory.data.pets, pet.id) &&
+          !pet.progress && !pet.originalImageDataUrl && !pet.customLines) {
+        const baseName = pet.name.replace(/( 分身)+$/, '');
+        const matchedMain = mainCandidates.find(
+          (m) => m.name === baseName && m.imageDataUrl === pet.imageDataUrl
+        );
+        if (matchedMain) {
+          if (!pet.active) {
+            continue;
+          }
+          sanitizedPets.push({ ...pet, clonedFrom: matchedMain.id });
+          continue;
+        }
+      }
+
+      sanitizedPets.push(pet);
+    }
+
+    for (const pet of sanitizedPets) pet.personality = personality(pet);
+    const { aiCartoon, ...settings } = raw.settings;
+    const loadedState: AppStatePayload = {
+      pets: sanitizedPets,
+      ...(!this.progressReadable && { progressUnavailable: true }),
+      ...(!this.memory.data && { memoryUnavailable: true }),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...settings,
+        bubblesEnabled: raw.settings?.bubblesEnabled ?? true,
+        autoLaunch: raw.settings?.autoLaunch ?? false,
+        lastStowedPetIds: Array.isArray(raw.settings?.lastStowedPetIds)
+          ? raw.settings!.lastStowedPetIds
+          : [],
+        reminders: Array.isArray(raw.settings?.reminders)
+          ? raw.settings!.reminders
+          : DEFAULT_REMINDERS.map((r) => ({ ...r })),
+        lastSeenVersion:
+          typeof raw.settings?.lastSeenVersion === 'string' &&
+          raw.settings.lastSeenVersion.trim()
+            ? raw.settings.lastSeenVersion.trim()
+            : undefined,
+        starPromptDismissed: raw.settings?.starPromptDismissed ?? false,
+        autoDownloadUpdate: raw.settings?.autoDownloadUpdate ?? false,
+      },
+    };
+    return loadedState;
+  }
+
+  public upsertPet(pet: PetProfile, expectedCreatedAt?: number): { state: AppStatePayload; isNewOrActivated: boolean } {
     const current = this.loadState();
     const idx = current.pets.findIndex((p) => p.id === pet.id);
+    if (expectedCreatedAt !== undefined &&
+        (idx < 0 || current.pets[idx].clonedFrom || current.pets[idx].createdAt !== expectedCreatedAt)) {
+      throw new StoreError('changed');
+    }
     const wasInactive = idx === -1 || !current.pets[idx].active;
     const nextPets = [...current.pets];
 
     if (idx >= 0) {
       // Editing a sprite should preserve independent settings and live progress.
       const prev = current.pets[idx];
-      nextPets[idx] = { ...pet, personality: personality(prev), customLines: prev.customLines, progress: prev.progress };
+      const { clonedFrom, ...edited } = pet;
+      nextPets[idx] = {
+        ...edited, personality: personality(prev), customLines: prev.customLines, progress: prev.progress,
+        ...(prev.clonedFrom && { clonedFrom: prev.clonedFrom }),
+      };
+      retainMissingReferences(prev, nextPets[idx]);
     } else {
       nextPets.unshift({ ...pet, personality: personality(pet) });
     }
@@ -468,18 +642,24 @@ export class PetStore {
     const prev = current.pets[idx];
     if (prev.clonedFrom && partial.active === false) {
       const nextPets = current.pets.filter((p) => p.id !== id);
-      this.removePetImageFiles(id);
       const nextState: AppStatePayload = { ...current, pets: nextPets };
       this.persistState(nextState);
       this.state = nextState;
       return { state: nextState, isNewOrActivated: false };
     }
 
+    // Profile edits cannot reset lifetime counters or promote a clone.
+    const { progress, clonedFrom, ...changes } = partial;
     const updated: PetProfile = {
       ...prev,
-      ...partial,
+      ...changes,
+      id,
+      // A patch may contain a single pose. Full editor saves still replace
+      // the complete set via upsertPet, including switching back to one sprite.
+      ...(partial.poses && { poses: { ...prev.poses, ...partial.poses } }),
       eyes: partial.eyes ? { ...prev.eyes, ...partial.eyes } : prev.eyes,
     };
+    retainMissingReferences(prev, updated);
     const nextPets = [...current.pets];
     nextPets[idx] = updated;
     if (!prev.clonedFrom && (partial.personality || partial.customLines)) {
@@ -496,24 +676,20 @@ export class PetStore {
 
   public deletePet(id: string): AppStatePayload {
     const current = this.loadState();
-    const removedIds = current.pets
-      .filter((p) => p.id === id || p.clonedFrom === id)
-      .map((p) => p.id);
     const nextPets = current.pets.filter((p) => p.id !== id && p.clonedFrom !== id);
-    for (const removedId of removedIds) {
-      this.removePetImageFiles(removedId);
-    }
+    if (nextPets.length === current.pets.length) return current;
     const nextState: AppStatePayload = { ...current, pets: nextPets };
-    this.persistState(nextState);
+    const main = current.pets.find(p => p.id === id && !p.clonedFrom);
+    this.persistState(nextState, main?.id);
     this.state = nextState;
-    if (removedIds.length) this.flushProgress();
+    this.flushProgress();
     return nextState;
   }
 
   public duplicatePet(id: string): { state: AppStatePayload; clonedId: string | null } {
     const current = this.loadState();
     const source = current.pets.find((p) => p.id === id);
-    if (!source) return { state: current, clonedId: null };
+    if (!source?.imageDataUrl) return { state: current, clonedId: null };
 
     const rootId = source.clonedFrom ?? source.id;
     const root = current.pets.find((p) => p.id === rootId) ?? source;
@@ -530,7 +706,7 @@ export class PetStore {
       progress: undefined,
       eyes: { ...source.eyes },
       poses: source.poses ? { ...source.poses } : undefined,
-      originalImageDataUrl: undefined,
+
     };
     const nextState: AppStatePayload = {
       ...current,
@@ -543,20 +719,8 @@ export class PetStore {
 
   public updateSettings(partial: Partial<GlobalSettings>): AppStatePayload {
     const current = this.loadState();
-    const nextAiCartoon = partial.aiCartoon
-      ? normalizeAiCartoonSettings({
-          ...(current.settings.aiCartoon ?? DEFAULT_AI_CARTOON),
-          ...partial.aiCartoon,
-        })
-      : normalizeAiCartoonSettings(current.settings.aiCartoon);
-    const nextState: AppStatePayload = {
-      ...current,
-      settings: {
-        ...current.settings,
-        ...partial,
-        aiCartoon: nextAiCartoon,
-      },
-    };
+    if ('aiCartoon' in partial) throw new Error('请通过 API 设置修改配置');
+    const nextState = { ...current, settings: { ...current.settings, ...partial } };
     this.persistState(nextState);
     this.state = nextState;
     return nextState;
@@ -575,7 +739,6 @@ export class PetStore {
     const nextPets: PetProfile[] = [];
     for (const pet of current.pets) {
       if (pet.clonedFrom) {
-        this.removePetImageFiles(pet.id);
         continue;
       }
       nextPets.push(pet.active ? { ...pet, active: false } : pet);
@@ -602,7 +765,7 @@ export class PetStore {
    */
   public restoreStowedPets(): { state: AppStatePayload; restoredIds: string[] } {
     const current = this.loadState();
-    const mainPets = current.pets.filter((p) => !p.clonedFrom);
+    const mainPets = current.pets.filter((p) => !p.clonedFrom && p.imageDataUrl);
     if (mainPets.length === 0) {
       return { state: current, restoredIds: [] };
     }
@@ -628,16 +791,42 @@ export class PetStore {
   }
 
   public importPetProfile(
-    imported: Omit<PetProfile, 'id' | 'createdAt' | 'active' | 'clonedFrom'>
+    imported: Omit<PetProfile, 'id' | 'createdAt' | 'active' | 'clonedFrom'>, active = false
   ): { state: AppStatePayload; pet: PetProfile } {
+    const current = this.loadState();
+    if (this.paused || !this.index) throw new StoreError('paused');
+    if (imported.progress && !this.progressReadable) throw new StoreError('invalid-progress');
+    this.index = this.refreshMemory(this.baseDir, this.index, Date.now());
+    assertCurrentIndex(this.baseDir, this.index);
     const pet: PetProfile = {
-      ...imported,
-      id: `pet-pack-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      active: true,
+      ...imported, personality: personality(imported),
+      id: 'pet-pack-' + randomUUID(),
+      active: active === true,
       createdAt: Date.now(),
     };
-    const { state } = this.upsertPet(pet);
-    if (pet.progress) this.flushProgress();
+    const state = { ...current, pets: [pet, ...current.pets] };
+    const previous = this.progressBytes;
+    const transaction = prepareImport(this.baseDir, this.index, pet, previous);
+    try {
+      this.persistState(state, undefined, {
+        beforeSnapshot: transaction.beforeSnapshot,
+        beforeIndex: () => { if (transaction.growth) this.writeProgress(transaction.growth); },
+      });
+    } catch (error) {
+      try {
+        finishImport(this.baseDir, readIndex(this.baseDir), previous);
+        this.progressBytes = previous;
+      } catch {
+        // Never allow a later write to obscure an interrupted rollback.
+        this.paused = true;
+        this.state = this.index = null;
+        this.failure = new StoreError('io');
+      }
+      throw error;
+    }
+    this.state = state;
+    try { transaction.finish(); }
+    catch { console.warn('[AnyPet] 分享包已导入，将在重启后清理导入标记。'); }
     return { state, pet };
   }
 }

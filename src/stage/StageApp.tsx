@@ -1,19 +1,28 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
-  AppStatePayload,
   Liveliness,
   PetProfile,
   StageBubblePayload,
 } from '../shared/types';
-import { moods, personality, traits, moodOf } from '../shared/companion';
+import { levelOf, moods, personality, traits, moodOf, partnershipMilestone, type CatchResult, type StageReaction } from '../shared/companion';
+import { invitationText, playAgain, type PlayInvitation } from '../shared/invitations';
+import { isToy } from '../shared/memory';
+import { replayExpired } from '../shared/replay';
+import { minimumArea, resolveArea, workArea, workspace, type StageArea, type StageState } from '../shared/stageLayout';
+import { AreaEditor } from './AreaEditor';
+import { FocusControls } from './FocusControls';
+import { CatchPicker } from './CatchPicker';
+import { focusCorner } from '../shared/focus';
 import type { LifeEvent } from './Companion';
 import { JellyRenderer, type PetBehaviorState } from './JellyRenderer';
-import { ToyManager, type ToyKind } from './ToyManager';
+import { toyPlacement, ToyManager, type ToyKind } from './ToyManager';
 import { ThrowCollisions } from './ThrowCollisions';
 import { ParticleSystem } from './ParticleSystem';
 import { PetEntity } from './PetEntity';
 import { PetInteractionManager } from './PetInteractionManager';
 import { soundEffects } from './soundEffects';
+import { StageFrames } from './StageFrames';
+import { inviteGesture, StageInvitations } from './StageInvitations';
 
 interface ContextMenuState {
   petId: string;
@@ -28,7 +37,8 @@ interface ActiveBubble {
   id: string;
   petId: string;
   text: string;
-  tone: 'normal' | 'reminder';
+  tone: 'normal' | 'reminder' | 'invitation';
+  invitation?: PlayInvitation;
   expiresAt: number;
 }
 
@@ -70,10 +80,12 @@ export default function StageApp() {
   const particlesRef = useRef<ParticleSystem>(new ParticleSystem());
   const entitiesRef = useRef<Map<string, PetEntity>>(new Map());
   const toysRef = useRef(new ToyManager());
+  const catchRef = useRef<Promise<number | null>>();
+  const [catchRevision, setCatchRevision] = useState(0);
   const throwsRef = useRef(new ThrowCollisions());
   const lastIgnoreRef = useRef(true);
   const interactionManagerRef = useRef<PetInteractionManager>(new PetInteractionManager());
-  const stateRef = useRef<AppStatePayload>({
+  const stateRef = useRef<StageState>({
     pets: [],
     settings: {
       lockedClickThrough: false,
@@ -84,28 +96,60 @@ export default function StageApp() {
     },
   });
 
-  const [appState, setAppState] = useState<AppStatePayload>(stateRef.current);
+  const [appState, setAppState] = useState<StageState>(stateRef.current);
+  const [editing, setEditing] = useState(false);
+  const editingRef = useRef(false);
+  const [areaNotice, setAreaNotice] = useState('');
+  const areaRef = useRef(resolveArea(workArea, workspace(window.innerWidth, window.innerHeight, 0), minimumArea([])));
+  const work = () => workspace(window.innerWidth, window.innerHeight, stateRef.current.settings.groundOffset);
+  const minimum = () => minimumArea(stateRef.current.pets.filter(p => p.active && p.imageDataUrl)
+    .map(p => rendererRef.current.getDisplaySize(p)));
+  const resolveBounds = () => {
+    const space = work();
+    rendererRef.current.workspace = space;
+    const area = resolveArea(stateRef.current.stageArea ?? workArea, space, minimum());
+    const old = areaRef.current;
+    areaRef.current = area;
+    if (area.expanded && !old.expanded) setAreaNotice('活动框太小，已临时扩大。可右键桌宠重新画框。');
+    if (!area.expanded && old.expanded) setAreaNotice('');
+    return old.x !== area.x || old.y !== area.y || old.width !== area.width || old.height !== area.height;
+  };
+  useEffect(() => {
+    if (!areaNotice) return;
+    const timer = window.setTimeout(() => setAreaNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [areaNotice]);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menu !== null;
   const needsFullClearRef = useRef(true);
+  const framesRef = useRef<StageFrames | null>(null);
 
   const [bubbles, setBubbles] = useState<ActiveBubble[]>([]);
   const bubblesRef = useRef<ActiveBubble[]>([]);
-  bubblesRef.current = bubbles;
+  const invitationsRef = useRef<StageInvitations | null>(null);
   const bubbleDomRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const bubbleCooldownRef = useRef<Map<string, number>>(new Map());
   const prevPetStateRef = useRef<Map<string, PetBehaviorState>>(new Map());
-  const triggeredDailyKeysRef = useRef<Set<string>>(new Set());
-  const ruleSigRef = useRef<Map<string, string>>(new Map());
-  const checkRemindersRef = useRef<(() => void) | null>(null);
-  const intervalTrackerRef = useRef<Map<string, { lastAt: number; intervalMinutes: number }>>(
-    new Map()
-  );
+  const cornerRef = useRef(new Map<string, { x: number; y: number }>());
+  const placeFocusGroup = () => {
+    const points = cornerRef.current;
+    points.clear();
+    if (!stateRef.current.focus) return;
+    const pets = Array.from(entitiesRef.current.values());
+    const corner = focusCorner(areaRef.current, pets.map(p => rendererRef.current.getDisplaySize(p.profile)));
+    pets.forEach((pet, index) => points.set(pet.profile.id, corner[index]));
+  };
+
+  // IPC events can arrive in the same turn, before React renders.
+  const replaceBubbles = (next: ActiveBubble[]) => {
+    bubblesRef.current = next;
+    setBubbles(next);
+  };
 
   const dismissBubble = (bubbleId: string) => {
-    setBubbles((prev) => prev.filter((b) => b.id !== bubbleId));
+    replaceBubbles(bubblesRef.current.filter((b) => b.id !== bubbleId));
   };
 
   const showBubbleForPet = (
@@ -125,11 +169,12 @@ export default function StageApp() {
 
     const tone = options?.tone ?? 'normal';
     const now = Date.now();
-    // Never let spontaneous normal bubbles overwrite an active reminder bubble on the same pet
+    if (tone === 'reminder') invitationsRef.current?.cancel();
+    // Ordinary speech must not replace a reminder or an unanswered invitation.
     if (
       tone === 'normal' &&
       bubblesRef.current.some(
-        (b) => b.petId === petId && b.tone === 'reminder' && b.expiresAt > now
+        (b) => b.petId === petId && b.tone !== 'normal' && b.expiresAt > now
       )
     ) {
       return;
@@ -145,22 +190,17 @@ export default function StageApp() {
 
     if (options?.hopAndChime) {
       soundEffects.playChime();
-      if (!entity.reserved && entity.state !== 'dragged') entity.poke(particlesRef.current);
+      if (!stateRef.current.focus && !entity.reserved && entity.state !== 'dragged') entity.poke(particlesRef.current);
     }
 
-    setBubbles(prev => {
-      if (tone === 'normal' && prev.some(b => b.petId === petId && b.tone === 'reminder' && b.expiresAt > now)) {
-        return prev;
-      }
-      return [...prev.filter(b => b.petId !== petId), { id, petId, text: cleanText, tone, expiresAt: now + durationMs }];
-    });
-
-    window.setTimeout(() => {
-      setBubbles((prev) => prev.filter((b) => b.id !== id));
-    }, durationMs);
+    replaceBubbles([...bubblesRef.current.filter(b => b.petId !== petId),
+      { id, petId, text: cleanText, tone, expiresAt: now + durationMs }]);
+    window.setTimeout(() => dismissBubble(id), durationMs);
   };
 
   const triggerStageBubble = (payload: StageBubblePayload) => {
+    if (stateRef.current.focus && (payload.tone === 'normal' || stateRef.current.focus.muted)) return;
+    if (payload.focusComplete && bubblesRef.current.some(b => b.tone === 'reminder')) return;
     const entities = Array.from(entitiesRef.current.values());
     if (entities.length === 0) return;
     const target =
@@ -172,18 +212,66 @@ export default function StageApp() {
       durationMs: payload.durationMs ?? (tone === 'reminder' ? 12000 : 3000),
       tone,
       bypassCooldown: true,
-      hopAndChime: tone === 'reminder',
+      hopAndChime: tone === 'reminder' && !payload.focusComplete,
     });
   };
 
-  const reactTo = (pet: PetEntity, event: LifeEvent, speak = true) => {
+  const finishCatch = async (reaction?: StageReaction): Promise<CatchResult> => {
+    const pending = catchRef.current;
+    catchRef.current = undefined;
+    const round = await pending;
+    return round == null ? { progress: null } : window.anypet.finishCatch(round, reaction);
+  };
+
+  const celebrateTogether = (first: PetEntity, second: PetEntity) => {
+    const { focus, settings } = stateRef.current;
+    const pair = [first, second];
+    // The save acknowledgement can arrive after a drag, removal or another
+    // game. Never restart either participant or interrupt a newer interaction.
+    if (focus || settings.lockedClickThrough || editingRef.current ||
+        pair.some(p => entitiesRef.current.get(p.profile.id) !== p || p.state !== 'idle' ||
+          p.reserved || interactionManagerRef.current.isBusy(p.profile.id))) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const pet of pair) {
+      pet.celebrate(reduced);
+      if (!reduced) particlesRef.current.emitHeart(pet.x, pet.y - rendererRef.current.getDisplaySize(pet.profile).height);
+    }
+    if (settings.bubblesEnabled !== false) {
+      showBubbleForPet(first.profile.id, '一起接了' + partnershipMilestone + '局啦！', { bypassCooldown: true });
+      showBubbleForPet(second.profile.id, '好搭档，击个掌！', { bypassCooldown: true });
+    }
+  };
+
+  const reactTo = (pet: PetEntity, event: LifeEvent, speak: boolean | string = true, partner?: PetEntity) => {
+    const before = pet.life.progress;
     const response = pet.life.react(pet, event);
-    if (!pet.profile.clonedFrom) window.anypet.saveProgress(pet.profile.id, pet.life.progress);
+    if (!pet.profile.clonedFrom) {
+      const predicted = pet.life.progress;
+      const { mood, completion } = response;
+      // Keep animation immediate, but never let a late acknowledgement rewind
+      // a newer gesture. A refused completion must not poison the next count.
+      const report: Promise<CatchResult> = partner
+        ? finishCatch({ mood, completion })
+        : window.anypet.reportReaction(pet.profile.id, { mood, completion }).then(progress => ({ progress }));
+      void report.catch(() => null).then(result => {
+        if (pet.life.progress === predicted) pet.life.progress = result?.progress ?? before;
+        if (partner) {
+          if (menuOpenRef.current) setCatchRevision(value => value + 1);
+          if (result?.games === partnershipMilestone) celebrateTogether(pet, partner);
+          if (result?.games === undefined && !stateRef.current.focus &&
+              !stateRef.current.settings.lockedClickThrough && entitiesRef.current.has(pet.profile.id)) {
+            setAreaNotice('本局未能计入伙伴记录，请检查本机存档。');
+          }
+        }
+      });
+    }
     if (response.mood === 'angry') {
       particlesRef.current.emitAnger(pet.x, pet.y - rendererRef.current.getDisplaySize(pet.profile).height);
     }
     if (speak && stateRef.current.settings.bubblesEnabled !== false && !stateRef.current.settings.lockedClickThrough) {
-      showBubbleForPet(pet.profile.id, response.text, { bypassCooldown: response.urgent });
+      const text = typeof speak === 'string' && levelOf(before.points) === levelOf(pet.life.progress.points)
+        ? speak : response.text;
+      showBubbleForPet(pet.profile.id, text, { bypassCooldown: response.urgent });
     }
   };
 
@@ -199,46 +287,188 @@ export default function StageApp() {
   } | null>(null);
 
   const setIgnore = (ignore: boolean) => {
+    if (ignore && editingRef.current) return;
     if (ignore !== lastIgnoreRef.current) {
       lastIgnoreRef.current = ignore;
       window.anypet.setIgnoreMouse(ignore);
     }
   };
 
+  const closeEditor = () => {
+    if (!editingRef.current) return;
+    editingRef.current = false;
+    setEditing(false);
+    setIgnore(true);
+  };
+
+  const openEditor = () => {
+    if (stateRef.current.focus || stateRef.current.settings.lockedClickThrough || !entitiesRef.current.size) return;
+    editingRef.current = true;
+    invitationsRef.current?.cancel();
+    if (dragRef.current) entitiesRef.current.get(dragRef.current.petId)?.rest();
+    dragRef.current = null;
+    toysRef.current.clear();
+    throwsRef.current.clear();
+    setMenu(null);
+    setAreaNotice('');
+    setEditing(true);
+    setIgnore(false);
+  };
+
+  const applyArea = (area: StageArea) => {
+    closeEditor();
+    setMenu(null);
+    setIgnore(true);
+    void window.anypet.setStageArea(area).catch(() => false).then(ok => {
+      if (!ok && entitiesRef.current.size && !stateRef.current.settings.lockedClickThrough) {
+        setAreaNotice('未能切换活动区域，请稍后重试。');
+      }
+    });
+  };
+
   const play = (id: string, kind: ToyKind) => {
     const pet = entitiesRef.current.get(id);
-    if (!pet || stateRef.current.settings.lockedClickThrough) return;
+    if (!pet || stateRef.current.focus || editingRef.current || stateRef.current.settings.lockedClickThrough) return;
+    invitationsRef.current?.cancel();
     interactionManagerRef.current.cancelInteractionsFor(id, entitiesRef.current);
     throwsRef.current.cancel(pet);
-    const { groundOffset, movementMode } = stateRef.current.settings;
+    const { width, height } = areaRef.current;
     toysRef.current.place(kind, pet, rendererRef.current.getDisplaySize(pet.profile),
-      window.innerWidth, window.innerHeight - groundOffset, movementMode ?? 'roam');
+      width, height, stateRef.current.settings.movementMode ?? 'roam');
     setMenu(null);
     setIgnore(true);
   };
 
-  const syncEntities = (nextState: AppStatePayload) => {
+  const startCatch = (firstId: string, partnerId: string) => {
+    const { focus, settings } = stateRef.current;
+    if (focus || editingRef.current || settings.lockedClickThrough || dragRef.current ||
+        bubblesRef.current.some(b => b.tone === 'reminder' || b.tone === 'invitation')) {
+      return '桌面正忙，请稍后再试。';
+    }
+    if (toysRef.current.current) return '桌上已有玩具。请先右键收起玩具。';
+    // The menu may have been open across a state broadcast or an autonomous
+    // interaction. Resolve both live entities again before reserving either.
+    const first = entitiesRef.current.get(firstId);
+    const partner = entitiesRef.current.get(partnerId);
+    const { width, height } = areaRef.current;
+    if (!first || !partner || interactionManagerRef.current.isBusy(firstId) ||
+        interactionManagerRef.current.isBusy(partnerId) ||
+        !toysRef.current.startCatch(first, partner, rendererRef.current.getDisplaySize(first.profile),
+          width, height, settings.movementMode ?? 'roam', window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+          () => { void finishCatch().catch(() => null); })) {
+      return '请等两只主宠都空闲后再试。';
+    }
+    catchRef.current = window.anypet.beginCatch(firstId, partnerId).catch(() => null);
+    invitationsRef.current?.cancel();
+    throwsRef.current.cancel(first);
+    throwsRef.current.cancel(partner);
+    setMenu(null);
+    setIgnore(true);
+  };
+
+  const onToyPlay = (pet: PetEntity, kind: ToyKind, partner?: PetEntity) => {
+    // Only the picker starts a two-pet game. ToyManager supplies a partner
+    // exactly once, after the initiator catches the completed return.
+    reactTo(pet, kind, partner ? '传回来的球，我接住啦！' : true, partner);
+  };
+
+  if (!invitationsRef.current) {
+    invitationsRef.current = new StageInvitations({
+      bridge: window.anypet,
+      pets: entitiesRef.current,
+      settings: () => stateRef.current.settings,
+      blocked: () => !!(stateRef.current.focus || editingRef.current || menuOpenRef.current || dragRef.current || toysRef.current.current ||
+        bubblesRef.current.some(b => b.tone === 'reminder')),
+      busy: id => interactionManagerRef.current.isBusy(id) ||
+        bubblesRef.current.some(b => b.petId === id && b.tone === 'normal'),
+      show(pet, invitation) {
+        const { width, height } = areaRef.current;
+        const spot = toyPlacement(invitation.toy, pet, rendererRef.current.getDisplaySize(pet.profile),
+          width, height, stateRef.current.settings.movementMode ?? 'roam');
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          inviteGesture(pet, cursorRef.current.x, spot.x, spot.y);
+        }
+        replaceBubbles([...bubblesRef.current, {
+          id: 'invite-' + invitation.day, petId: invitation.petId, tone: 'invitation',
+          text: invitationText(invitation, personality(pet.profile)), invitation, expiresAt: invitation.expiresAt,
+        }]);
+      },
+      hide(offer) {
+        replaceBubbles(bubblesRef.current.filter(b => b.invitation !== offer));
+        if (!dragRef.current && !menuOpenRef.current && !toysRef.current.current?.held) setIgnore(true);
+      },
+      play,
+    });
+  }
+
+  // Save explicit placements only. Autonomous steps never write to disk.
+  const remember = (pets: PetEntity[]) => {
+    if (stateRef.current.focus || !pets.length || !stateRef.current.stagePositions) return;
+    void window.anypet.rememberPositions(pets.map(p => p.stagePosition())).catch(() => false);
+  };
+
+  const resetActivity = (closeMenu = true) => {
+    closeEditor();
+    invitationsRef.current?.cancel();
+    toysRef.current.clear();
+    throwsRef.current.clear();
+    interactionManagerRef.current = new PetInteractionManager();
+    particlesRef.current = new ParticleSystem();
+    dragRef.current = null;
+    cursorRef.current = { x: -9999, y: -9999 };
+    if (closeMenu || !menuOpenRef.current) {
+      setMenu(null);
+      setIgnore(true);
+    }
+    needsFullClearRef.current = true;
+  };
+
+  const relocateGroup = (summon: boolean) => {
+    if (summon && stateRef.current.focus) return;
+    if (!window.innerWidth || !window.innerHeight) return;
+    resolveBounds();
+    const { width, height: floor } = areaRef.current;
+    resetActivity();
+    const list = Array.from(entitiesRef.current.values());
+    list.forEach((pet, i) => {
+      const size = rendererRef.current.getDisplaySize(pet.profile);
+      pet.relocate(width, floor, size);
+      if (summon) pet.summonToCenter(i, list.length, size);
+      prevPetStateRef.current.set(pet.profile.id, pet.state);
+    });
+    placeFocusGroup();
+    remember(list);
+  };
+
+  const syncEntities = (nextState: StageState, initial = false) => {
+    const wasFocused = !!stateRef.current.focus;
+    const focusChanged = !!nextState.focus !== wasFocused;
     const modeChanged = nextState.settings.movementMode !== stateRef.current.settings.movementMode;
+    const areaChanged = JSON.stringify(nextState.stageArea) !== JSON.stringify(stateRef.current.stageArea);
     stateRef.current = nextState;
     setAppState(nextState);
     soundEffects.setEnabled(nextState.settings.soundEnabled);
 
-    const canvas = canvasRef.current;
-    const width = canvas ? canvas.clientWidth : window.innerWidth;
-    const groundY = (canvas ? canvas.clientHeight : window.innerHeight) - nextState.settings.groundOffset;
+    const reflow = resolveBounds() || areaChanged;
+    const { width, height: groundY } = areaRef.current;
+    if (focusChanged || reflow) resetActivity(focusChanged || areaChanged);
 
-    const activePets = nextState.pets.filter((p) => p.active);
+    const activePets = nextState.pets.filter((p) => p.active && p.imageDataUrl);
     const activeIds = new Set(activePets.map((p) => p.id));
+    if (modeChanged || !activeIds.size) invitationsRef.current?.cancel();
 
-    const toy = toysRef.current.current;
-    if (toy && (!activeIds.has(toy.owner.profile.id) || modeChanged || nextState.settings.lockedClickThrough)) {
-      toysRef.current.clear();
-      setIgnore(true);
+    const movementMode = nextState.settings.movementMode ?? 'roam';
+    if (toysRef.current.cancelIfInvalid(activePets, movementMode, nextState.settings.lockedClickThrough)) {
+      if (!menuOpenRef.current && !dragRef.current) setIgnore(true);
     }
     if (!activeIds.size || modeChanged || nextState.settings.lockedClickThrough || nextState.settings.collisionsEnabled === false) {
       throwsRef.current.clear();
     }
-    if (nextState.settings.lockedClickThrough) setIgnore(true);
+    if (nextState.settings.lockedClickThrough || !activeIds.size) {
+      closeEditor();
+      setAreaNotice('');
+      setIgnore(true);
+    }
     if (dragRef.current && (nextState.settings.lockedClickThrough || !activeIds.has(dragRef.current.petId))) {
       entitiesRef.current.get(dragRef.current.petId)?.rest();
       dragRef.current = null;
@@ -247,6 +477,7 @@ export default function StageApp() {
     if (!activeIds.size) {
       particlesRef.current = new ParticleSystem();
       interactionManagerRef.current = new PetInteractionManager();
+      cursorRef.current = { x: -9999, y: -9999 };
       setIgnore(true);
     }
     for (const id of entitiesRef.current.keys()) {
@@ -258,60 +489,112 @@ export default function StageApp() {
         needsFullClearRef.current = true;
       }
     }
-    setBubbles(prev => prev.filter(b => activeIds.has(b.petId) &&
-      (b.tone === 'reminder' || (!nextState.settings.lockedClickThrough && nextState.settings.bubblesEnabled !== false))));
+    replaceBubbles(bubblesRef.current.filter(b => activeIds.has(b.petId) &&
+      (b.tone === 'reminder' || (!nextState.focus && !nextState.settings.lockedClickThrough && nextState.settings.bubblesEnabled !== false))));
     rendererRef.current.pruneCache(activeIds);
 
-    const movementMode = nextState.settings.movementMode ?? 'roam';
+    const saved = new Map(nextState.stagePositions?.map(p => [p.id, p]));
+    const fresh: PetEntity[] = [];
+    const stretch = wasFocused && !nextState.focus && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     activePets.forEach((profile, index) => {
       const existing = entitiesRef.current.get(profile.id);
+      const size = rendererRef.current.getDisplaySize(profile);
       if (existing) {
         existing.profile = profile;
-        existing.updateStageBounds(width, groundY);
+        if (reflow) existing.relocate(width, groundY, size);
+        else existing.updateStageBounds(width, groundY, size);
         existing.setMovementMode(movementMode);
+        if (wasFocused && !nextState.focus) {
+          existing.rest();
+          if (stretch) existing.stretch();
+          prevPetStateRef.current.set(profile.id, existing.state);
+        }
       } else {
         const spreadX =
           width * 0.5 + (index - (activePets.length - 1) / 2) * 160;
-        const clampedX = Math.max(90, Math.min(width - 90, spreadX));
-        entitiesRef.current.set(
-          profile.id,
-          new PetEntity(profile, width, groundY, clampedX, true, movementMode)
-        );
+        const position = saved.get(profile.id);
+        const entity = new PetEntity(profile, width, groundY, spreadX, !position, movementMode, size);
+        if (position) entity.relocate(width, groundY, size, position);
+        else fresh.push(entity);
+        entitiesRef.current.set(profile.id, entity);
       }
     });
 
-    // Re-evaluate reminder rules immediately when settings or active pets change
-    checkRemindersRef.current?.();
+    if (nextState.focus) {
+      for (const pet of entitiesRef.current.values()) {
+        pet.rest();
+        prevPetStateRef.current.set(pet.profile.id, pet.state);
+      }
+    }
+    placeFocusGroup();
+    if (initial) remember(fresh);
+    framesRef.current?.setActive(entitiesRef.current.size > 0);
+    invitationsRef.current?.refresh();
   };
 
   useEffect(() => {
     let mounted = true;
+    const queued: (() => void)[] = [];
+    let ready = false;
+    const apply = (next: StageState) => {
+      const previous = new Map(stateRef.current.pets.map(p => [p.id, p]));
+      const pets = next.pets.map(p => {
+        const prior = previous.get(p.id);
+        return p.imageDataUrl || !prior ? p : { ...p, imageDataUrl: prior.imageDataUrl, poses: prior.poses };
+      });
+      syncEntities({ ...next, pets });
+    };
     window.anypet.getState().then((initial) => {
-      if (mounted) syncEntities(initial);
+      if (!mounted) return;
+      syncEntities(initial, true);
+      if (initial.initialBubble) triggerStageBubble(initial.initialBubble);
+      ready = true;
+      queued.forEach(run => run());
     });
 
     const offState = window.anypet.onStateChanged((next) => {
-      if (mounted) syncEntities(next);
+      if (!mounted) return;
+      if (ready) apply(next);
+      else queued.push(() => apply(next));
     });
 
     const offSpawn = window.anypet.onSpawnImpulse((petId) => {
+      if (stateRef.current.focus) return;
       const entity = entitiesRef.current.get(petId);
-      const width = window.innerWidth;
-      if (entity) {
-        entity.triggerSpawnDrop(width);
+      if (entity && !stateRef.current.stagePositions?.some(p => p.id === petId)) {
+        if (toysRef.current.involves(entity)) toysRef.current.clear();
+        entity.triggerSpawnDrop();
+        remember([entity]);
       }
     });
 
-    const offSummon = window.anypet.onSummonAll(() => {
-      toysRef.current.clear();
-      throwsRef.current.clear();
-      const list = Array.from(entitiesRef.current.values());
-      list.forEach((e, i) => e.summonToCenter(i, list.length));
-    });
+    const offSummon = window.anypet.onSummonAll(() => relocateGroup(true));
+    const offDraw = window.anypet.onDrawStageArea(openEditor);
+    rendererRef.current.onSizeChanged = () => syncEntities(stateRef.current);
 
     const offBubble = window.anypet.onStageBubble((payload) => {
-      triggerStageBubble(payload);
+      if (ready) triggerStageBubble(payload);
+      else queued.push(() => triggerStageBubble(payload));
+    });
+    const offWithdraw = window.anypet.onWithdrawInvitation(() => invitationsRef.current?.cancel());
+    const offReplay = window.anypet.onReplay(request => {
+      const { settings } = stateRef.current;
+      if (!mounted || !ready || !isToy(request.toy) || replayExpired(request, Date.now(), 'stage') ||
+          request.mode !== (settings.movementMode ?? 'roam')) return 'expired';
+      const pet = entitiesRef.current.get(request.petId);
+      if (!pet?.profile.active || pet.profile.clonedFrom || !pet.profile.imageDataUrl) return 'stowed';
+      if (stateRef.current.focus) return 'focusing';
+      if (settings.lockedClickThrough) return 'locked';
+      if (toysRef.current.current) return 'occupied';
+      if (pet.state === 'sleep') return 'sleeping';
+      if (editingRef.current || menuOpenRef.current || dragRef.current || !pet.isAvailableForInteraction(true) ||
+          interactionManagerRef.current.isBusy(request.petId) ||
+          bubblesRef.current.some(b => b.tone === 'reminder' || b.tone === 'invitation')) return 'busy';
+      // Placement alone does not record a completion. ToyManager still owns
+      // the actual chase, cancellation and eventual reactTo callback.
+      play(request.petId, request.toy);
+      return 'started';
     });
 
     return () => {
@@ -319,105 +602,13 @@ export default function StageApp() {
       offState();
       offSpawn();
       offSummon();
+      offDraw();
+      rendererRef.current.onSizeChanged = undefined;
       offBubble();
-    };
-  }, []);
-
-  // Custom daily & interval reminder scheduler (1s precision + immediate check on settings save)
-  useEffect(() => {
-    const fireReminder = (message: string) => {
-      triggerStageBubble({ text: message, tone: 'reminder', durationMs: 12000 });
-      void window.anypet.showSystemNotification({
-        title: '万物桌宠 AnyPet 提醒',
-        body: message,
-      });
-    };
-
-    const checkReminders = () => {
-      const reminders = stateRef.current.settings.reminders ?? [];
-      const allRuleIds = new Set<string>();
-      const activeIds = new Set<string>();
-      const now = new Date();
-      const nowMs = now.getTime();
-      const hasActivePets = entitiesRef.current.size > 0;
-
-      const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-        now.getDate()
-      ).padStart(2, '0')}`;
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
-        2,
-        '0'
-      )}`;
-      const dayOfWeek = now.getDay(); // 0=Sun..6=Sat
-      const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
-
-      for (const rule of reminders) {
-        allRuleIds.add(rule.id);
-        const sig = `${rule.enabled}|${rule.kind}|${rule.time ?? ''}|${Boolean(rule.weekdaysOnly)}|${
-          rule.intervalMinutes ?? ''
-        }|${rule.message.trim()}`;
-        const prevSig = ruleSigRef.current.get(rule.id);
-        if (prevSig !== undefined && prevSig !== sig) {
-          // Rule was edited or toggled: allow it to trigger cleanly for its newly saved target minute
-          for (const key of Array.from(triggeredDailyKeysRef.current)) {
-            if (key.startsWith(`${rule.id}:`)) {
-              triggeredDailyKeysRef.current.delete(key);
-            }
-          }
-        }
-        ruleSigRef.current.set(rule.id, sig);
-
-        if (!rule.enabled || !rule.message.trim()) continue;
-        activeIds.add(rule.id);
-
-        if (rule.kind === 'daily') {
-          if (!rule.time || rule.time !== hhmm) continue;
-          if (rule.weekdaysOnly && !isWeekday) continue;
-          // Do not disturb or consume fireKey while all pets are stowed away
-          if (!hasActivePets) continue;
-          const fireKey = `${rule.id}:${dateKey}:${hhmm}`;
-          if (triggeredDailyKeysRef.current.has(fireKey)) continue;
-          triggeredDailyKeysRef.current.add(fireKey);
-          if (triggeredDailyKeysRef.current.size > 60) {
-            const oldest = triggeredDailyKeysRef.current.values().next().value;
-            if (oldest) triggeredDailyKeysRef.current.delete(oldest);
-          }
-          fireReminder(rule.message);
-        } else if (rule.kind === 'interval') {
-          const mins = Math.max(1, Math.min(480, Math.round(rule.intervalMinutes ?? 45)));
-          const prev = intervalTrackerRef.current.get(rule.id);
-          if (!prev || prev.intervalMinutes !== mins) {
-            intervalTrackerRef.current.set(rule.id, { lastAt: nowMs, intervalMinutes: mins });
-            continue;
-          }
-          if (nowMs - prev.lastAt >= mins * 60_000) {
-            prev.lastAt = nowMs;
-            if (hasActivePets) {
-              fireReminder(rule.message);
-            }
-          }
-        }
-      }
-
-      // Clean up disabled/deleted interval trackers so re-enabling starts fresh
-      for (const id of intervalTrackerRef.current.keys()) {
-        if (!activeIds.has(id)) {
-          intervalTrackerRef.current.delete(id);
-        }
-      }
-      for (const id of ruleSigRef.current.keys()) {
-        if (!allRuleIds.has(id)) {
-          ruleSigRef.current.delete(id);
-        }
-      }
-    };
-
-    checkRemindersRef.current = checkReminders;
-    checkReminders();
-    const timer = window.setInterval(checkReminders, 1_000);
-    return () => {
-      checkRemindersRef.current = null;
-      window.clearInterval(timer);
+      offWithdraw();
+      offReplay();
+      invitationsRef.current?.cancel();
+      toysRef.current.clear();
     };
   }, []);
 
@@ -428,38 +619,34 @@ export default function StageApp() {
     if (!ctx) return;
 
     const resize = () => {
-      toysRef.current.clear();
-      throwsRef.current.clear();
       // Cap DPR at 1.5 to keep full-screen transparent canvas VRAM/fill overhead low
       const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      if (!w || !h) return;
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      needsFullClearRef.current = true;
-
-      const groundY = h - stateRef.current.settings.groundOffset;
-      for (const entity of entitiesRef.current.values()) {
-        entity.updateStageBounds(w, groundY);
-      }
+      relocateGroup(false);
     };
 
     resize();
     window.addEventListener('resize', resize);
+    const offRelocated = window.anypet.onStageRelocated(resize);
+    // A same-DIP monitor switch can change DPR after the main-process event.
+    let resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    const onScaleChange = () => {
+      resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      resolution.addEventListener('change', onScaleChange, { once: true });
+      resize();
+    };
+    resolution.addEventListener('change', onScaleChange, { once: true });
 
-    let rafId = 0;
-    let lastTime = performance.now();
     let prevDirtyRects: Array<{ x: number; y: number; w: number; h: number }> = [];
 
-    const ACTIVE_FRAME_MS = 1000 / 45;
-    const IDLE_FRAME_MS = 1000 / 20;
-
     const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
-
       const entities = entitiesRef.current;
       const particles = particlesRef.current;
       let isHighActivity =
@@ -477,28 +664,25 @@ export default function StageApp() {
         }
       }
 
-      const elapsedMs = now - lastTime;
-      const minInterval = isHighActivity ? ACTIVE_FRAME_MS : IDLE_FRAME_MS;
-      if (elapsedMs < minInterval) {
-        return;
-      }
-
-      const dt = Math.min(0.08, Math.max(0.001, elapsedMs / 1000));
-      lastTime = now;
+      const dt = frames.step(now, isHighActivity);
+      if (!dt) return;
 
       const w = window.innerWidth;
       const h = window.innerHeight;
 
+      // All simulation, collision and hit-test coordinates are local to the
+      // same rectangle. Only canvas drawing and DOM anchors cross its origin.
+      const area = areaRef.current;
       // Clear only previous frame's dirty regions instead of the entire 2K/4K screen
       if (needsFullClearRef.current) {
         ctx.clearRect(0, 0, w, h);
         needsFullClearRef.current = false;
       } else {
         for (const rect of prevDirtyRects) {
-          const rx = Math.max(0, Math.floor(rect.x));
-          const ry = Math.max(0, Math.floor(rect.y));
-          const rw = Math.min(w - rx, Math.ceil(rect.w + (rect.x - rx)));
-          const rh = Math.min(h - ry, Math.ceil(rect.h + (rect.y - ry)));
+          const rx = Math.max(0, Math.floor(area.x + rect.x));
+          const ry = Math.max(0, Math.floor(area.y + rect.y));
+          const rw = Math.min(w - rx, Math.ceil(rect.w + (area.x + rect.x - rx)));
+          const rh = Math.min(h - ry, Math.ceil(rect.h + (area.y + rect.y - ry)));
           if (rw > 0 && rh > 0) {
             ctx.clearRect(rx, ry, rw, rh);
           }
@@ -506,47 +690,56 @@ export default function StageApp() {
       }
 
       const nextDirtyRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+      ctx.save();
+      ctx.translate(area.x, area.y);
+      ctx.beginPath();
+      ctx.rect(0, 0, area.width, area.height);
+      ctx.clip();
       const { lockedClickThrough } = stateRef.current.settings;
+      const focusing = !!stateRef.current.focus;
       const opacity = lockedClickThrough ? 0.52 : 1;
-      const autonomous = !lockedClickThrough && stateRef.current.settings.autonomousEnabled !== false;
-      const drag = dragRef.current;
-      if (drag && !drag.moved && !drag.hugged && now - drag.since >= 600) {
-        const pet = entities.get(drag.petId);
-        if (pet) {
-          drag.hugged = true;
-          pet.hug(particles, rendererRef.current.getDisplaySize(pet.profile).height);
-          reactTo(pet, 'hug');
-        }
-      }
-
+      const autonomous = !focusing && !lockedClickThrough && stateRef.current.settings.autonomousEnabled !== false;
       const toys = toysRef.current;
-      if (toys.current) {
-        toys.update(dt, w, h - stateRef.current.settings.groundOffset,
-          rendererRef.current.getDisplaySize(toys.current.owner.profile), particles, reactTo);
-        toys.render(ctx, true);
-      }
+      if (!focusing) {
+        const drag = dragRef.current;
+        if (drag && !drag.moved && !drag.hugged && now - drag.since >= 600) {
+          const pet = entities.get(drag.petId);
+          if (pet) {
+            drag.hugged = true;
+            pet.hug(particles, rendererRef.current.getDisplaySize(pet.profile).height);
+            reactTo(pet, 'hug');
+          }
+        }
 
-      interactionManagerRef.current.update(
-        dt,
-        entities,
-        (profile) => rendererRef.current.getDisplaySize(profile),
-        particles,
-        stateRef.current.settings.petInteractionsEnabled ?? true
-      );
+        const receiver = toys.receiver;
+        if (receiver) {
+          toys.update(dt, area.width, area.height,
+            rendererRef.current.getDisplaySize(receiver.profile), particles, onToyPlay);
+          toys.render(ctx, true);
+        }
 
-      for (const entity of entities.values()) {
-        const size = rendererRef.current.getDisplaySize(entity.profile);
-        entity.update(
+        interactionManagerRef.current.update(
           dt,
-          cursorRef.current.x,
-          cursorRef.current.y,
+          entities,
+          (profile) => rendererRef.current.getDisplaySize(profile),
           particles,
-          size.width,
-          size.height
+          stateRef.current.settings.petInteractionsEnabled ?? true
         );
+
+        for (const entity of entities.values()) {
+          const size = rendererRef.current.getDisplaySize(entity.profile);
+          entity.update(
+            dt,
+            cursorRef.current.x,
+            cursorRef.current.y,
+            particles,
+            size.width,
+            size.height
+          );
+        }
+        throwsRef.current.update(dt, entities, pet => rendererRef.current.getDisplaySize(pet.profile),
+          particles, id => interactionManagerRef.current.cancelInteractionsFor(id, entities));
       }
-      throwsRef.current.update(dt, entities, pet => rendererRef.current.getDisplaySize(pet.profile),
-        particles, id => interactionManagerRef.current.cancelInteractionsFor(id, entities));
 
       for (const entity of entities.values()) {
         const size = rendererRef.current.getDisplaySize(entity.profile);
@@ -564,16 +757,32 @@ export default function StageApp() {
         }
 
         const pose = toys.pose(entity, entity.toPose(opacity), size);
+        const corner = cornerRef.current.get(entity.profile.id);
+        if (corner) {
+          // The corner is a presentation override. Never move the saved feet,
+          // simulate interactions or freeze a distorted mid-throw pose there.
+          Object.assign(pose, corner, { groundY: corner.y, scaleX: 1, scaleY: 1,
+            tiltRad: 0, bendX: 0, blinkOpen: 1, eyeLookX: 0, eyeLookY: 0 });
+        }
         rendererRef.current.renderPet(ctx, entity.profile, pose);
 
-        // Position any active HTML speech bubble directly above this pet at 60fps without React re-renders
+        // Menus and bubbles can use the entire viewport, even in a narrow band.
         for (const b of bubblesRef.current) {
           if (b.petId !== entity.profile.id) continue;
           const el = bubbleDomRefs.current.get(b.id);
           if (!el) continue;
-          const bx = Math.max(120, Math.min(w - 120, pose.x + pose.bendX * 0.45));
-          const by = Math.max(58, pose.y - size.height * Math.max(0.75, pose.scaleY) - 14);
-          el.style.transform = `translate3d(${Math.round(bx)}px, ${Math.round(by)}px, 0) translate(-50%, -100%)`;
+          // Don't move invitation buttons under a pointer during the gesture.
+          if (b.invitation && el.style.visibility === 'visible') continue;
+          const half = el.offsetWidth / 2;
+          const height = el.offsetHeight;
+          const bx = Math.max(half + 10, Math.min(w - half - 10, area.x + pose.x + pose.bendX * 0.45));
+          const foot = area.y + pose.y;
+          const above = foot - size.height * Math.max(0.75, pose.scaleY) - 14;
+          const below = above < height + 10 && foot + 14 + height <= h - 10;
+          const by = Math.max(10, Math.min(h - height - 10, below ? foot + 14 : above - height));
+          el.style.transform = `translate3d(${Math.round(bx)}px, ${Math.round(by)}px, 0) translateX(-50%)`;
+          el.dataset.below = String(below);
+          el.style.visibility = 'visible';
           el.style.opacity = '1';
         }
 
@@ -602,14 +811,28 @@ export default function StageApp() {
         }
       }
 
+      ctx.restore();
+      if (!focusing) invitationsRef.current?.tick(now);
       prevDirtyRects = nextDirtyRects;
     };
 
-    rafId = requestAnimationFrame(tick);
+    const frames = new StageFrames(tick, () => {
+      ctx.save();
+      ctx.resetTransform();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      prevDirtyRects = [];
+      needsFullClearRef.current = true;
+    });
+    framesRef.current = frames;
+    frames.setActive(entitiesRef.current.size > 0);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      framesRef.current = null;
+      frames.setActive(false);
       window.removeEventListener('resize', resize);
+      resolution.removeEventListener('change', onScaleChange);
+      offRelocated();
     };
   }, []);
 
@@ -626,18 +849,23 @@ export default function StageApp() {
   };
 
   useEffect(() => {
+    const localPoint = (e: MouseEvent) => {
+      const { x, y, width, height } = areaRef.current;
+      const px = e.clientX - x, py = e.clientY - y;
+      return { x: px, y: py, inside: px >= 0 && px < width && py >= 0 && py < height };
+    };
     const onMouseMove = (e: MouseEvent) => {
-      const x = e.clientX;
-      const y = e.clientY;
+      if (editingRef.current || !entitiesRef.current.size) return;
+      const { x, y, inside } = localPoint(e);
       cursorRef.current = { x, y };
 
-      if (stateRef.current.settings.lockedClickThrough) {
+      if (stateRef.current.focus || stateRef.current.settings.lockedClickThrough) {
         setIgnore(true);
         return;
       }
 
       if (toysRef.current.current?.held) {
-        toysRef.current.drag(x, y, performance.now(), window.innerWidth, window.innerHeight - stateRef.current.settings.groundOffset);
+        toysRef.current.drag(x, y, performance.now(), areaRef.current.width, areaRef.current.height);
         setIgnore(false);
         return;
       }
@@ -670,6 +898,10 @@ export default function StageApp() {
         return;
       }
 
+      if (!inside) {
+        setIgnore(true);
+        return;
+      }
       if (toysRef.current.hit(x, y)) {
         setIgnore(false);
         return;
@@ -697,7 +929,8 @@ export default function StageApp() {
     };
 
     const onMouseDown = (e: MouseEvent) => {
-      if (stateRef.current.settings.lockedClickThrough) return;
+      if (stateRef.current.focus || editingRef.current || stateRef.current.settings.lockedClickThrough) return;
+      if (dragRef.current || toysRef.current.current?.held) return;
       if ((e.target as HTMLElement)?.closest('[data-pet-menu="true"]')) return;
       if ((e.target as HTMLElement)?.closest('[data-pet-bubble="true"]')) return;
 
@@ -705,18 +938,21 @@ export default function StageApp() {
         setMenu(null);
       }
 
-      if (toysRef.current.hit(e.clientX, e.clientY)) {
+      const { x, y, inside } = localPoint(e);
+      if (!inside) return;
+      if (toysRef.current.hit(x, y)) {
         if (e.button === 0) {
-          toysRef.current.grab(e.clientX, e.clientY, performance.now());
-          setIgnore(false);
+          toysRef.current.grab(x, y, performance.now());
+          setIgnore(!toysRef.current.current?.held);
         } else if (e.button === 2) {
           toysRef.current.clear();
           setIgnore(true);
         }
         return;
       }
-      const hit = hitTestTopPet(e.clientX, e.clientY);
+      const hit = hitTestTopPet(x, y);
       if (!hit) return;
+      invitationsRef.current?.cancel();
 
       if (e.button === 2) {
         const pos = computeMenuPosition(
@@ -740,31 +976,35 @@ export default function StageApp() {
       }
 
       if (e.button === 0) {
-        if (toysRef.current.current?.owner === hit) toysRef.current.clear();
+        if (toysRef.current.involves(hit)) toysRef.current.clear();
         throwsRef.current.cancel(hit);
         dragRef.current = {
           petId: hit.profile.id,
-          startX: e.clientX,
-          startY: e.clientY,
+          startX: x,
+          startY: y,
           moved: false, since: performance.now(), lastMove: performance.now(), hugged: false,
         };
         interactionManagerRef.current.cancelInteractionsFor(hit.profile.id, entitiesRef.current);
-        hit.startDrag(e.clientX, e.clientY);
+        hit.startDrag(x, y);
         setIgnore(false);
       }
     };
 
-    const onMouseUp = () => {
+    const onMouseUp = (e: MouseEvent) => {
+      if (editingRef.current || e.button !== 0) return;
       if (toysRef.current.current?.held) {
         toysRef.current.release(performance.now());
+        if (!localPoint(e).inside) setIgnore(true);
         return;
       }
       if (!dragRef.current) return;
       const { petId, moved, hugged, lastMove } = dragRef.current;
       const entity = entitiesRef.current.get(petId);
       dragRef.current = null;
+      if (!localPoint(e).inside) setIgnore(true);
       if (entity) {
         entity.endDrag(particlesRef.current, performance.now() - lastMove > 110);
+        if (moved) remember([entity]);
         if (!moved && !hugged) {
           entity.poke(particlesRef.current);
           reactTo(entity, 'poke');
@@ -781,6 +1021,7 @@ export default function StageApp() {
       dragRef.current = null;
     };
     const onBlur = () => {
+      closeEditor();
       cancelDrag();
       setMenu(null);
       setIgnore(true);
@@ -788,6 +1029,8 @@ export default function StageApp() {
     window.addEventListener('blur', onBlur);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        closeEditor();
+        invitationsRef.current?.cancel();
         if (menuOpenRef.current) setMenu(null);
         cancelDrag();
         toysRef.current.clear();
@@ -856,14 +1099,22 @@ export default function StageApp() {
       onContextMenu={(e) => e.preventDefault()}
     >
       <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />
+      {editing && <AreaEditor work={work()} minimum={minimum()}
+        initial={appState.stageArea?.mode === 'custom' ? areaRef.current : undefined}
+        apply={applyArea} cancel={closeEditor} />}
+      {!editing && areaNotice && <div role="status" className="area-notice">{areaNotice}</div>}
 
       {/* Speech & Reminder Bubbles */}
       {bubbles.map((b) => {
         const isReminder = b.tone === 'reminder';
+        const offer = b.invitation;
         return (
           <div
             key={b.id}
             data-pet-bubble="true"
+            data-invitation={offer ? 'true' : undefined}
+            role={offer ? 'group' : undefined}
+            aria-label={offer ? b.text : undefined}
             ref={(el) => {
               if (el) {
                 bubbleDomRefs.current.set(b.id, el);
@@ -871,16 +1122,19 @@ export default function StageApp() {
                 bubbleDomRefs.current.delete(b.id);
               }
             }}
-            onClick={() => dismissBubble(b.id)}
-            title="点击关闭气泡"
+            onClick={offer ? undefined : () => dismissBubble(b.id)}
+            title={offer ? undefined : '点击关闭气泡'}
             style={{
               position: 'fixed',
               left: 0,
               top: 0,
               opacity: 0,
-              zIndex: 8000,
-              maxWidth: 230,
-              padding: isReminder ? '8px 12px' : '6px 11px',
+              visibility: offer ? 'hidden' : undefined,
+              zIndex: isReminder ? 8002 : offer ? 8001 : 8000,
+              width: offer ? 'min(230px, calc(100vw - 40px))' : undefined,
+              boxSizing: 'border-box',
+              maxWidth: 'min(230px, calc(100vw - 20px))',
+              padding: offer ? '10px 11px' : isReminder ? '8px 12px' : '6px 11px',
               borderRadius: 14,
               background: isReminder
                 ? 'linear-gradient(135deg, rgba(255, 132, 75, 0.96), rgba(249, 115, 22, 0.96))'
@@ -892,18 +1146,41 @@ export default function StageApp() {
                 ? '0 10px 26px rgba(255, 115, 50, 0.42)'
                 : '0 8px 20px rgba(0, 0, 0, 0.35)',
               color: '#fff',
-              fontSize: isReminder ? 12.5 : 12,
+              fontSize: offer ? 13 : isReminder ? 12.5 : 12,
               fontWeight: isReminder ? 700 : 600,
               lineHeight: 1.45,
               wordBreak: 'break-word',
-              cursor: 'pointer',
+              cursor: offer ? 'default' : 'pointer',
               userSelect: 'none',
-              pointerEvents: appState.settings.lockedClickThrough ? 'none' : 'auto',
-              transition: 'opacity 0.16s ease',
+              pointerEvents: offer || appState.focus || appState.settings.lockedClickThrough ? 'none' : 'auto',
+              transition: offer ? undefined : 'opacity 0.16s ease',
             }}
           >
-            {b.text}
+            <div style={{ maxHeight: offer ? 'calc(100vh - 100px)' : 'calc(100vh - 42px)',
+              overflowY: 'auto', overflowWrap: 'anywhere' }}>{b.text}</div>
+            {offer && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
+                {[true, false].map(accept => (
+                  <button
+                    key={String(accept)}
+                    type="button"
+                    disabled={appState.settings.lockedClickThrough}
+                    onClick={() => void invitationsRef.current?.respond(offer, accept)}
+                    style={{
+                      flex: accept ? 1.25 : 1, minHeight: 36, borderRadius: 9,
+                      border: '1px solid rgba(255,255,255,0.24)',
+                      background: accept ? '#ffab72' : '#363c49', color: accept ? '#32190c' : '#fff',
+                      fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                      pointerEvents: appState.settings.lockedClickThrough ? 'none' : 'auto',
+                    }}
+                  >
+                    {accept ? playAgain[offer.toy] : '先不了'}
+                  </button>
+                ))}
+              </div>
+            )}
             <div
+              className="bubble-tail"
               style={{
                 position: 'absolute',
                 left: '50%',
@@ -933,7 +1210,7 @@ export default function StageApp() {
             left: menu.x,
             top: menu.y,
             boxSizing: 'border-box',
-            width: 260,
+            width: 'min(260px, calc(100vw - 24px))',
             maxHeight: 'calc(100vh - 24px)',
             overflowY: 'auto',
             padding: 12,
@@ -979,6 +1256,7 @@ export default function StageApp() {
             </button>
           </div>
 
+          <FocusControls key={menuPet.id} />
           <div style={{ display: 'flex', justifyContent: 'space-between', color: '#e2e8f0', fontSize: 12 }}>
             <strong>陪它玩</strong>
             <span style={{ color: '#b4bfd2' }}>拖动玩具 · 右键收起</span>
@@ -988,10 +1266,20 @@ export default function StageApp() {
             <MenuActionButton highlight label="小零食" onClick={() => play(menuPet.id, 'food')} />
             <MenuActionButton highlight label="纸箱" onClick={() => play(menuPet.id, 'box')} />
           </div>
+          {!menuPet.clonedFrom && <CatchPicker key={menuPet.id} ownerId={menuPet.id} pets={appState.pets} revision={catchRevision}
+            start={id => startCatch(menuPet.id, id)} />}
           <MenuActionButton
             label={`性格与档案 · ${traits[personality(menuPet)][0]} / ${moods[moodOf(entitiesRef.current.get(menuPet.id)?.life.progress)]}`}
             onClick={() => { setMenu(null); void window.anypet.openProfile(menuPet.id); }}
           />
+          {appState.stageArea && <>
+            <div style={{ marginTop: 10, fontSize: 12, color: '#e2e8f0' }}>活动区域 · 所有桌宠</div>
+            <div className="area-options" role="group" aria-label="活动区域">
+              <button aria-pressed={appState.stageArea.mode === 'work'} onClick={() => applyArea(workArea)}>全工作区</button>
+              <button aria-pressed={appState.stageArea.mode === 'bottom'} onClick={() => applyArea({ mode: 'bottom' })}>靠底栏</button>
+              <button aria-pressed={appState.stageArea.mode === 'custom'} onClick={openEditor}>自定义画框</button>
+            </div>
+          </>}
           <div style={{ marginBottom: 10, marginTop: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#9ca3af', marginBottom: 4 }}>
               <span>体型缩放</span>
@@ -1065,7 +1353,7 @@ export default function StageApp() {
               }
             />
             <MenuToggle
-              label="🧭 桌面全屏无规则漫游"
+              label="🧭 在活动区域内自由漫游"
               checked={(appState.settings.movementMode ?? 'roam') === 'roam'}
               onClick={() =>
                 void window.anypet.updateSettings({

@@ -175,10 +175,9 @@ Built with **Electron 33 + React 18 + TypeScript + Vite** using a dual-window tr
 
 ---
 
-## 📄 License & Usage
+## 📄 License
 
-**All Rights Reserved · Personal Non-Commercial Use Only** — see [LICENSE](./LICENSE):
+This project is open-sourced under the [MIT License](./LICENSE).
 
-- ✅ **Permitted**: Free personal download, installation, daily use, and study.
-- ❌ **Prohibited**: Any commercial use, paid bundling, redistribution, commercial integration, or removal of attribution without prior written permission.
-- ⚠️ **Disclaimer**: Provided "AS IS" without warranty of any kind.
+- Free to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to preserving the copyright and permission notice.
+- Provided "AS IS", without warranty of any kind.

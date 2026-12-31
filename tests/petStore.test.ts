@@ -437,9 +437,10 @@ for (const version of ['1.3.1', '1.4.0'] as const) {
   });
 }
 
-const candidates = ['1.4.1', '1.4.2', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.8.1'];
+const candidates = ['1.4.1', '1.4.2', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.8.1', '1.8.2'];
+const currentRelease = candidates[candidates.length - 1];
 for (const source of ['1.3.1', '1.4.0'] as const) {
-  test(source + ' reaches the same wardrobe through seven version stamps or a direct jump, including undo', t => {
+  test(source + ' reaches the same wardrobe through all version stamps or a direct jump, including undo', t => {
     t.mock.method(Date, 'now', () => new Date(2026, 2, 2, 15).getTime());
     const run = (versions: string[]) => {
       const root = sandbox(t), dir = directory(root);
@@ -451,11 +452,12 @@ for (const source of ['1.3.1', '1.4.0'] as const) {
         encryptString(input: string) { protectedValue = input; return Buffer.from('local-handle'); },
         decryptString(bytes: Buffer) { assert.equal(bytes.toString(), 'local-handle'); return protectedValue; },
       };
-      const open = (version = '1.8.1') => new PetStore({ ...paths(root), version }, backend);
+      const open = (version = currentRelease) => new PetStore({ ...paths(root), version }, backend);
       const inspect = (s: PetStore) => {
         const state = s.loadState();
         assert.deepEqual(state.pets.map(p => p.id), ['old']);
         assert.equal(state.settings.soundEnabled, false);
+        assert.equal(state.settings.language, 'zh-CN');
         assert.equal(s.aiStatus().savedKey, 'protected');
         const pet = s.petDetails('old', true)!;
         for (const field of ['imageDataUrl', 'poses', 'originalImageDataUrl', 'customLines'] as const) {
@@ -492,8 +494,8 @@ for (const source of ['1.3.1', '1.4.0'] as const) {
       assert.deepEqual(inspect(open()), updated);
       return updated;
     };
-    assert.deepEqual(run(candidates), run(['1.8.1']));
-    assert.deepEqual(getReleasesSince(source, '1.8.1').map(r => r.version),
+    assert.deepEqual(run(candidates), run([currentRelease]));
+    assert.deepEqual(getReleasesSince(source, currentRelease).map(r => r.version),
       [...candidates].reverse().concat(source === '1.3.1' ? ['1.4.0'] : []));
   });
 }

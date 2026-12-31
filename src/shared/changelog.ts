@@ -46,6 +46,15 @@ export function getReleaseTagUrl(version: string): string {
  */
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '1.8.2',
+    date: '2026-12-31',
+    items: [
+      { type: 'feat', text: '工坊顶栏新增「设置」。点击地球图标，在简体中文和英文之间切换，重启后保留选择' },
+      { type: 'improve', text: '工坊、桌宠菜单和托盘同步切换语言，新通知和新添加的提醒模板使用当前语言' },
+      { type: 'improve', text: '首次创建衣柜时，英文系统默认使用英文，其他系统默认使用中文。旧衣柜保留中文，已有名称、台词和提醒内容保持原文' },
+    ],
+  },
+  {
     version: '1.8.1',
     date: '2026-12-30',
     items: [

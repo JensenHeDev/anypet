@@ -4,9 +4,9 @@
 
 ## Current work
 
-[v1.8.1](./releases/v1.8.1.md#english) added batch wardrobe controls, reminder templates and a Pomodoro timer. The current source build adds English and Simplified Chinese. Existing wardrobes keep their Chinese interface until the user chooses a language. Names, lines, drafts and saved reminders keep their original text.
+[v1.8.1](./releases/v1.8.1.md#english) added batch wardrobe controls, reminder templates and a Pomodoro timer. [v1.8.2](./releases/v1.8.2.md#english) adds English and Simplified Chinese. Existing wardrobes keep their Chinese interface until the user chooses a language. Names, lines, drafts and saved reminders keep their original text.
 
-Before the next release, check fresh and migrated wardrobes, live switching, saved preferences after restart, tray entries, notifications and both sets of documentation. Track signing, physical installations, monitor hot-plugging and the seven-day trial separately. Automated coverage cannot establish those results.
+Regression checks cover fresh and migrated wardrobes, live switching, saved preferences after restart, tray entries, notifications and both sets of documentation. Track signing, physical installations, monitor hot-plugging and the seven-day trial separately. Automated coverage cannot establish those results.
 
 ## Historical plan
 

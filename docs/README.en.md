@@ -1,19 +1,19 @@
 # AnyPet technical documentation
 
-[简体中文](./README.md) · [User guide](../README.en.md) · [Roadmap](./roadmap.en.md) · [Windows downloads and release notes](./releases/v1.8.1.md#english)
+[简体中文](./README.md) · [User guide](../README.en.md) · [Roadmap](./roadmap.en.md) · [Windows downloads and release notes](./releases/v1.8.2.md#english)
 
 ## Language settings
 
-Select the globe in the Studio toolbar, then **Settings → Language**. Choose **English** or **简体中文**. The current source build supports both languages. The published v1.8.1 installer has a Chinese interface and predates this switch.
+Select the globe in the Studio toolbar, then **Settings → Language**. Choose **English** or **简体中文**. Both languages are included in the Windows installer and source builds starting with v1.8.2.
 
 - [PetStore](../electron/petStore.ts) checks the system locale when it creates a wardrobe. English locales start in `en-US`. Other locales start in `zh-CN`. An existing index with a missing or invalid preference stays in Chinese. The choice lives in `state.json` under `settings.language`. Restoring a full snapshot also restores its preference.
 - The [main process](../electron/main.ts) passes the starting language to each window. Recovery can open without loading a damaged index. [Window state](../electron/windowState.ts) keeps Studio and the stage in sync. The tray and subsequent system notifications use the same [catalog](../src/shared/i18n.ts).
 - [Renderer components](../src/i18n.tsx) translate interface text and insert names as values. Pet names, custom lines, draft names, imported content and saved reminders retain their original spelling. A reminder template takes the current language when you add it. Switching languages works offline and makes no request to an image provider.
 - [Language tests](../tests/i18n.test.ts) cover formatting and locale selection. [Store tests](../tests/petStore.test.ts) cover older saves and reopening a wardrobe. The [main-process tests](../tests/desktop-main.cjs) simulate the tray and notifications. [Electron scenarios](../tests/desktop.cjs) switch both windows while they are open.
 
-## Upgrading to v1.8.1
+## Upgrading to v1.8.2
 
-From v1.8.0, select the version number in Studio to check for updates. You can also upgrade directly from v1.4.0. Exit from the tray and make a private backup first. The installer is unsigned. When upgrading from v1.4.0 or earlier, [check the SHA-256 digest manually](./releases/v1.8.1.md#english).
+From an earlier release, select the version number in Studio to check for updates. You can also upgrade directly from v1.4.0. Exit from the tray and make a private backup first. The installer is unsigned. When upgrading from v1.4.0 or earlier, [check the SHA-256 digest manually](./releases/v1.8.2.md#english).
 
 | Area | Implementation | Release history and checks |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ From v1.8.0, select the version number in Studio to check for updates. You can a
 | Drafts and offline editing | [Drafts](../electron/draftStore.ts) · [Alignment](../src/studio/poseAlignment.ts) · [Model cache](../src/studio/modelCache.ts) | [v1.7.0](./releases/v1.7.0.md) · [Validation](./releases/v1.7.0-validation.zh-CN.md) |
 | Catch and sharing | [Toys](../src/stage/ToyManager.ts) · [Partner picker](../src/stage/CatchPicker.tsx) · [Packs](../electron/petPack.ts) · [Import](../electron/packCommit.ts) | [v1.8.0](./releases/v1.8.0.md) · [Six-version regression report](./releases/v1.8.0-validation.zh-CN.md) |
 | Batch controls and reminders | [Store](../electron/petStore.ts) · [Templates](../src/shared/reminderTemplates.ts) · [Pomodoro](../src/studio/Pomodoro.tsx) | [v1.8.1](./releases/v1.8.1.md#english) · [Studio scenarios](../tests/desktop-workshop.cjs) |
+| Language settings | [Catalog](../src/shared/i18n.ts) · [Settings](../src/studio/SettingsModal.tsx) | [v1.8.2](./releases/v1.8.2.md#english) · [Language tests](../tests/i18n.test.ts) |
 | Local inference | [Download](../src/studio/modelDownload.ts) · [Worker](../src/studio/cutout.worker.ts) | [Offline tests](../tests/offlineWorkshop.test.ts) |
 
 The historical validation reports and trial plan are in Chinese.
@@ -68,4 +69,4 @@ npm run release:verify
 
 Leave `ANYPET_DOC_SHOTS` unset for routine tests. Use `1` to refresh both languages or `en` for English only. [The renderer](../scripts/render-docs.cjs) uses matching screenshots for each poster and checks text widths across both posters and headers.
 
-[Release checks](../scripts/release.mjs) verify the version, documentation, packaged app and checksums. Keep the installer, blockmap and manifest from the same build together. Packaging runs locally without publishing. After an upload, compare the published files with that exact build using `npm run release:readback -- v1.8.1` for this tag. Record real installations, physical display changes and longer trials separately from offscreen checks.
+[Release checks](../scripts/release.mjs) verify the version, documentation, packaged app and checksums. Keep the installer, blockmap and manifest from the same build together. Packaging runs locally without publishing. After an upload, compare the published files with that exact build using `npm run release:readback -- v1.8.2` for this tag. Record real installations, physical display changes and longer trials separately from offscreen checks.

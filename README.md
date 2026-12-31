@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/assets/anypet-social-preview.png" alt="万物桌宠 AnyPet Windows 源码版，支持简体中文与英文切换" width="100%" />
+<img src="./docs/assets/anypet-social-preview.png" alt="万物桌宠 AnyPet Windows 版，支持简体中文与英文切换" width="100%" />
 
 <h1>万物桌宠 AnyPet</h1>
 
@@ -29,7 +29,7 @@
 </p>
 
 <p>
-  <a href="./docs/releases/v1.8.1.md"><strong>v1.8.1 · Windows x64 · 升级说明</strong></a>
+  <a href="./docs/releases/v1.8.2.md"><strong>v1.8.2 · Windows x64 · 升级说明</strong></a>
   &nbsp;·&nbsp;
   <a href="#全景功能一览"><strong>🖼️ 全景功能宣传图</strong></a>
   &nbsp;·&nbsp;
@@ -42,19 +42,19 @@
 
 ---
 
-## 切换中文和英文
+## v1.8.2 切换中文和英文
 
 点击造物工坊顶栏的地球图标，在**设置 → 语言**中选择**简体中文**或 **English**。工坊、桌面舞台和托盘菜单立即切换，之后的系统通知也使用所选语言。退出再打开，选择仍然有效。
 
 首次创建衣柜时，英文系统默认使用英文，其他系统使用简体中文。旧存档没有语言设置时继续使用中文。宠物名、自定义台词、已保存的提醒和草稿名都会原样保留。新添加的提醒模板使用添加时的界面语言。
 
-本节介绍当前源码版。[已发布的 v1.8.1 安装包](./docs/releases/v1.8.1.md)早于语言切换功能，可按下方[源码构建说明](#方式二源码开发--本地构建)体验。
+[下载 Windows 安装包](#方式一直接安装-windows-安装包) · [查看本版更新说明](./docs/releases/v1.8.2.md)
 
-## v1.8.1 用桌宠安排专注和休息
+## 用桌宠安排专注和休息
 
 打开 **提醒 → 番茄钟**，设好每轮专注和休息时间。想按时吃午饭或定期喝水，可以从模板添加提醒，让指定的桌宠来传话。旧版已开启或改过的规则会保留。
 
-已安装 v1.8.0 的用户可点击工坊顶栏版本号检查更新。[查看完整更新说明](./docs/releases/v1.8.1.md)
+已安装旧版的用户可点击工坊顶栏版本号检查更新。
 
 ## 让两只桌宠玩接球
 
@@ -98,19 +98,19 @@
 右键桌宠选 **弹力球**，它会追上去再把球传回来。点一下球继续，或拖动再松手改变抛球方向。选 **纸箱** 看它躲进去探头，点纸箱就会跳出来。想让它记住自己的口头禅，在 **衣柜 → 性格与档案** 里每行写一句。
 
 <p align="center">
-  <img src="./docs/assets/v1.8.1-profile.png" width="57%" alt="满级桌宠的性格与档案，显示今天第一次躲进纸箱和昨天接球三次" />
-  <img src="./docs/assets/v1.8.1-play.png" width="36%" alt="桌宠右键菜单中的弹力球、小零食、纸箱与互动开关" />
+  <img src="./docs/assets/v1.8.2-profile.png" width="57%" alt="满级桌宠的性格与档案，显示今天第一次躲进纸箱和昨天接球三次" />
+  <img src="./docs/assets/v1.8.2-play.png" width="36%" alt="桌宠右键菜单中的弹力球、小零食、纸箱与互动开关" />
 </p>
 
-[本版更新说明](./docs/releases/v1.8.1.md) · [当前已发布版本与文件校验](https://github.com/JensenHeDev/anypet/releases/latest)
+[本版更新说明](./docs/releases/v1.8.2.md) · [当前已发布版本与文件校验](https://github.com/JensenHeDev/anypet/releases/latest)
 
 ## 全景功能一览
 
 <div align="center">
   <a href="./docs/assets/anypet-promo-poster.jpg">
-    <img src="./docs/assets/anypet-promo-poster.jpg" alt="AnyPet v1.8.1 图解：性格与档案、玩具、造物工坊和快捷操作" width="92%" />
+    <img src="./docs/assets/anypet-promo-poster.jpg" alt="AnyPet v1.8.2 图解：性格与档案、玩具、造物工坊和快捷操作" width="92%" />
   </a>
-  <p><sub>点击放大查看 v1.8.1 的宠物档案、三种玩具和桌面操作。</sub></p>
+  <p><sub>点击放大查看 v1.8.2 的宠物档案、三种玩具和桌面操作。</sub></p>
 </div>
 
 ---
@@ -139,8 +139,8 @@
 
 ### 1. 安装与运行
 
-#### 方式一：直接安装 Windows 安装包（中文界面）
-**[下载 v1.8.1 Windows x64 安装包](https://github.com/JensenHeDev/anypet/releases/download/v1.8.1/AnyPet-Setup-1.8.1.exe)** · [SHA256SUMS.txt](https://github.com/JensenHeDev/anypet/releases/download/v1.8.1/SHA256SUMS.txt) · [技术文档](./docs/README.md)。从 v1.4.0 或更早版本升级时，请按[手动核对步骤](./docs/releases/v1.8.1.md)检查安装包。安装包未签名，建议先退出并备份存档。
+#### 方式一：直接安装 Windows 安装包
+**[下载 v1.8.2 Windows x64 安装包](https://github.com/JensenHeDev/anypet/releases/download/v1.8.2/AnyPet-Setup-1.8.2.exe)** · [SHA256SUMS.txt](https://github.com/JensenHeDev/anypet/releases/download/v1.8.2/SHA256SUMS.txt) · [技术文档](./docs/README.md)。从 v1.4.0 或更早版本升级时，请按[手动核对步骤](./docs/releases/v1.8.2.md)检查安装包。安装包未签名，建议先退出并备份存档。
 
 从 v1.4.1 起，应用内直连和镜像下载都会在下载结束、复用缓存和安装前核对 GitHub 官方 SHA-256 清单。清单暂时不可用时保留下载，联网后选择「重试校验」。文件不符时请重新下载。
 
@@ -148,7 +148,7 @@
 
 「衣柜 → 本机快照与恢复」保留最近两份有效快照，可单独恢复损坏的记忆。快照可能含私人照片、台词和回忆，不含 AI 配置及密钥。「清除回忆」会同步清除该宠在本机有效快照里的回忆，保留亲密度、累计次数和开关。另存的备份、旧目录和隔离的损坏原件需另行处理。
 
-如需备份，先从托盘退出 AnyPet，再复制 `%APPDATA%\anypet-desktop\anypet-data`。v1.3.1 至 v1.8.1 的 Windows 版使用相同的存档目录。其中可能包含原照、草稿和 API 配置，请妥善保管。升级后打开衣柜确认宠物，并在顶栏核对版本号。
+如需备份，先从托盘退出 AnyPet，再复制 `%APPDATA%\anypet-desktop\anypet-data`。v1.3.1 至 v1.8.2 的 Windows 版使用相同的存档目录。其中可能包含原照、草稿和 API 配置，请妥善保管。升级后打开衣柜确认宠物，并在顶栏核对版本号。
 
 #### 方式二：源码开发 / 本地构建
 Windows 10/11 x64。当前锁文件中的 `@electron/rebuild` 和 `node-abi` 要求 **Node.js 22.12.0 或更高版本**。使用 Node.js 22.23.1 验证过本版构建。
@@ -212,7 +212,7 @@ npm run dist
 ### 5. 发布 Windows 正式版
 在干净检出执行 `npm ci`、`npm test` 和 `npm run test:desktop`。桌面测试设置环境变量 `ANYPET_DOC_SHOTS=1` 可生成中英文档案和菜单截图，设为 `en` 时只更新英文截图。再运行 `npm run docs:render` 生成双语头图与海报。同步锁文件、内置更新日志、双语说明与计划标签。
 
-`npm run dist` 检查渲染端类型和版本信息，构建 x64 应用，在 `release/v<版本>/` 生成安装包、对应的 `.exe.blockmap` 和 `SHA256SUMS.txt`。可用 `npm run release:verify` 再次核对。这些命令只做本地构建与验证。获准上传到可公开读取的测试版后，运行 `npm run release:readback -- v1.8.1`，从官方发布页回读三个文件与本地候选包核对。确认 Windows 升级和旧客户端测试通过后再设为 Latest。
+`npm run dist` 检查渲染端类型和版本信息，构建 x64 应用，在 `release/v<版本>/` 生成安装包、对应的 `.exe.blockmap` 和 `SHA256SUMS.txt`。可用 `npm run release:verify` 再次核对。这些命令只做本地构建与验证。获准上传到可公开读取的测试版后，运行 `npm run release:readback -- v1.8.2`，从官方发布页回读三个文件与本地候选包核对。确认 Windows 升级和旧客户端测试通过后再设为 Latest。
 
 ---
 

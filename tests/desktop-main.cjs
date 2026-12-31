@@ -334,7 +334,7 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     for (const channel of ['pet:patch', 'pet:stow-all', 'pet:duplicate', 'settings:update', 'studio:open', 'studio:profile']) {
       assert.throws(() => actions.get(channel)(other, id, {}), /仅限舞台/);
     }
-    const url = 'https://github.com/JensenHeDev/anypet/releases/tag/v1.8.1';
+    const url = 'https://github.com/JensenHeDev/anypet/releases/tag/v' + app.getVersion();
     await actions.get('app:open-external')(workshop, 'https://example.invalid/');
     await actions.get('app:open-external')(workshop, url);
     assert.deepEqual(opened, [url]);

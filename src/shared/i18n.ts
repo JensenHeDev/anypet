@@ -13,6 +13,9 @@ type TranslationTable = Record<string, string>;
 // product copy at the presentation boundary and is also used by Electron's
 // tray and notification surfaces.
 const EN: TranslationTable = {
+  "工坊顶栏新增「设置」。点击地球图标，在简体中文和英文之间切换，重启后保留选择": "Open Settings with the globe in the Studio toolbar to switch between English and Simplified Chinese. Your choice is saved when you restart.",
+  "工坊、桌宠菜单和托盘同步切换语言，新通知和新添加的提醒模板使用当前语言": "Studio, pet menus and the tray switch together. New notifications and reminder templates use the selected language.",
+  "首次创建衣柜时，英文系统默认使用英文，其他系统默认使用中文。旧衣柜保留中文，已有名称、台词和提醒内容保持原文": "New wardrobes start in English on English-language systems and in Simplified Chinese elsewhere. Existing wardrobes keep Chinese. Names, custom lines and saved reminders keep their original text.",
   '最近最常玩{0}，近七天共 {1} 次。': 'Most played in the last seven days · {0} ({1})',
   '{0} {1} 次': '{0} × {1}',
   '累计接住第 {0} 个球': 'Lifetime catches · {0}',

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/assets/anypet-social-preview-en.png" alt="AnyPet source build for Windows with English and Simplified Chinese controls" width="100%" />
+<img src="./docs/assets/anypet-social-preview-en.png" alt="AnyPet for Windows with English and Simplified Chinese controls" width="100%" />
 
 <h1>AnyPet (万物桌宠)</h1>
 
@@ -29,7 +29,7 @@
 </p>
 
 <p>
-  <a href="./docs/releases/v1.8.1.md#english"><strong>v1.8.1 · Windows x64 · Release notes</strong></a>
+  <a href="./docs/releases/v1.8.2.md#english"><strong>v1.8.2 · Windows x64 · Release notes</strong></a>
   &nbsp;·&nbsp;
   <a href="#full-feature-overview"><strong>🖼️ Full Feature Poster</strong></a>
   &nbsp;·&nbsp;
@@ -42,17 +42,17 @@
 
 ---
 
-## Switch languages in Studio
+## Switch languages in AnyPet v1.8.2
 
 Select the globe icon in the Studio toolbar and choose **Settings → Language → English** or **简体中文**. Studio, the desktop stage and the tray switch immediately. New notifications follow the same setting. Your choice is saved on this computer.
 
 A new wardrobe uses English on English-language systems and Simplified Chinese elsewhere. Existing wardrobes without a saved preference keep Chinese. Pet names, custom lines, saved reminders and draft names stay exactly as you wrote them. A new reminder template starts in the current language.
 
-These instructions describe the current source build. The [published v1.8.1 installer](./docs/releases/v1.8.1.md#english) predates the language switch. Follow [Build from Source](#option-b-build-from-source) to try it.
+Upgrading from Chinese? Select **设置 → 语言 → English**. [Download the Windows installer](#option-a-windows-installer) or [read the release notes](./docs/releases/v1.8.2.md#english).
 
-## Focus and take breaks with your pets in v1.8.1
+## Focus and take breaks with your pets
 
-If you use v1.8.0, click the version in Studio to check for updates. Enabled and customized reminders carry over. [Read the release notes](./docs/releases/v1.8.1.md#english)
+Select the version number in Studio to check for updates. Enabled and customized reminders carry over.
 
 - Open **Wardrobe → Batch manage** to bring out several pets, put them away with their clones, or recall just the clones. A selection is saved in one operation.
 - In **Reminders → Add from template**, pick lunch, leaving work, bedtime or a water break. You can also create your own daily or interval reminder. Choose a main pet for each reminder and click **Save reminder settings** to apply your changes. If that pet is away, another pet takes over. Simultaneous reminders are combined, with automatic delivery for mixed recipients.
@@ -94,21 +94,21 @@ To let your pet ask to play, also enable **Invite me to play**. After at least 9
 Right-click your pet and choose **Bouncy ball** to play fetch. Click the returned ball to throw it again or drag and release to aim. Choose **Cardboard box** to watch your pet hide, then click the box to coax it out. In **Wardrobe → Personality & profile**, give your pet a personality and enter one catchphrase per line.
 
 <p align="center">
-  <img src="./docs/assets/v1.8.1-profile-en.png" width="57%" alt="Full-bond pet profile showing today's first box game and yesterday's three catches" />
-  <img src="./docs/assets/v1.8.1-play-en.png" width="36%" alt="Right-click menu with the ball, snack, box and interaction settings" />
+  <img src="./docs/assets/v1.8.2-profile-en.png" width="57%" alt="Full-bond pet profile showing today's first box game and yesterday's three catches" />
+  <img src="./docs/assets/v1.8.2-play-en.png" width="36%" alt="Right-click menu with the ball, snack, box and interaction settings" />
 </p>
 
-See the same screens in Simplified Chinese — [pet profile](./docs/assets/v1.8.1-profile.png) and [play menu](./docs/assets/v1.8.1-play.png).
+See the same screens in Simplified Chinese — [pet profile](./docs/assets/v1.8.2-profile.png) and [play menu](./docs/assets/v1.8.2-play.png).
 
-[Release notes](./docs/releases/v1.8.1.md#english) · [Latest published version and checksums](https://github.com/JensenHeDev/anypet/releases/latest)
+[Release notes](./docs/releases/v1.8.2.md#english) · [Latest published version and checksums](https://github.com/JensenHeDev/anypet/releases/latest)
 
 ## Full Feature Overview
 
 <div align="center">
   <a href="./docs/assets/anypet-promo-poster-en.jpg">
-    <img src="./docs/assets/anypet-promo-poster-en.jpg" alt="AnyPet v1.8.1 guide to profiles, toys, Studio and desktop shortcuts" width="92%" />
+    <img src="./docs/assets/anypet-promo-poster-en.jpg" alt="AnyPet v1.8.2 guide to profiles, toys, Studio and desktop shortcuts" width="92%" />
   </a>
-  <p><sub>Open the full-size v1.8.1 poster for pet profiles, toys and desktop shortcuts.</sub></p>
+  <p><sub>Open the full-size v1.8.2 poster for pet profiles, toys and desktop shortcuts.</sub></p>
 </div>
 
 ---
@@ -137,8 +137,8 @@ See the same screens in Simplified Chinese — [pet profile](./docs/assets/v1.8.
 
 ### 1. Installation
 
-#### Option A: Windows installer (Chinese interface)
-**[Download AnyPet-Setup-1.8.1.exe for Windows x64](https://github.com/JensenHeDev/anypet/releases/download/v1.8.1/AnyPet-Setup-1.8.1.exe)** · [SHA256SUMS.txt](https://github.com/JensenHeDev/anypet/releases/download/v1.8.1/SHA256SUMS.txt) · [Technical documentation](./docs/README.en.md). The installer is unsigned. Exit and back up your data first. When upgrading from v1.4.0 or earlier, [check the hash manually](./docs/releases/v1.8.1.md#english).
+#### Option A: Windows installer
+**[Download AnyPet-Setup-1.8.2.exe for Windows x64](https://github.com/JensenHeDev/anypet/releases/download/v1.8.2/AnyPet-Setup-1.8.2.exe)** · [SHA256SUMS.txt](https://github.com/JensenHeDev/anypet/releases/download/v1.8.2/SHA256SUMS.txt) · [Technical documentation](./docs/README.en.md). The installer is unsigned. Exit and back up your data first. When upgrading from v1.4.0 or earlier, [check the hash manually](./docs/releases/v1.8.2.md#english).
 
 Since v1.4.1, the updater checks GitHub's official SHA-256 list after download, on cache reuse and before installation, including mirror downloads. If the list is unavailable, keep the file and select **Retry verification** when online. A mismatch requires a fresh download.
 
@@ -146,7 +146,7 @@ Replace or clear a key in **API settings**. If Windows protection is unavailable
 
 Open **Wardrobe → Local snapshots & recovery** to manage the last two valid local snapshots or recover damaged memories separately. Snapshots can include private photos, dialogue and memories. They exclude AI settings and credentials. **Clear memories** clears this pet's memories from live data and valid local snapshots while preserving bond, lifetime counts and switches. Handle external backups, old folders and quarantined files separately.
 
-To make a backup, exit AnyPet from the tray and copy `%APPDATA%\anypet-desktop\anypet-data`. Windows builds from v1.3.1 through v1.8.1 use this same folder. Keep it private as it may contain original photos, drafts and API settings. After restarting, check the version number and wardrobe.
+To make a backup, exit AnyPet from the tray and copy `%APPDATA%\anypet-desktop\anypet-data`. Windows builds from v1.3.1 through v1.8.2 use this same folder. Keep it private as it may contain original photos, drafts and API settings. After restarting, check the version number and wardrobe.
 
 #### Option B: Build from Source
 Use Windows 10/11 x64 and **Node.js 22.12.0 or later**. The locked versions of `@electron/rebuild` and `node-abi` require this minimum. This release was built with Node.js 22.23.1.
@@ -214,7 +214,7 @@ Run `npm test` for behavior and physics tests and `npm run test:desktop` for iso
 
 In a clean checkout run `npm ci`, `npm test` and `npm run test:desktop`. Set `ANYPET_DOC_SHOTS=1` for the desktop test to capture both languages, or use `ANYPET_DOC_SHOTS=en` for just the English profile and play menu. Run `npm run docs:render` for both localized headers and posters. Keep the lockfile, changelog, release notes and planned tag in sync.
 
-`npm run dist` checks renderer types and version metadata, builds the x64 app and writes the installer, blockmap and `SHA256SUMS.txt` under `release/v<version>/`. Run `npm run release:verify` to compare them again. These commands are local. After an authorized upload to a publicly readable test release, run `npm run release:readback -- v1.8.1` to compare all three official assets with the local candidate. Verify upgrades on Windows and test older clients before marking it Latest.
+`npm run dist` checks renderer types and version metadata, builds the x64 app and writes the installer, blockmap and `SHA256SUMS.txt` under `release/v<version>/`. Run `npm run release:verify` to compare them again. These commands are local. After an authorized upload to a publicly readable test release, run `npm run release:readback -- v1.8.2` to compare all three official assets with the local candidate. Verify upgrades on Windows and test older clients before marking it Latest.
 
 ## Architecture
 

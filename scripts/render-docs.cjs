@@ -67,7 +67,7 @@ async function paint({ version, images, en, poster }, drawToy) {
   shade.addColorStop(1, '#06122100');
   fill(170, 0, 540, 640, shade);
   c.drawImage(icon, 56, 44, 67, 67);
-  text('AnyPet  v' + version + t('  ·  源码版', '  ·  Source build'), 139, 76, 23, 350);
+  text('AnyPet  v' + version, 139, 76, 23, 350);
   text('WINDOWS 10 / 11   ·   x64', 139, 100, 15, 350, soft, 600, 'Consolas');
   text(t('万物桌宠', 'AnyPet'), 57, 242, en ? 98 : 80, 535, white, 800);
   text(t('把照片变成 2.5D 果冻桌宠', 'Turn a photo into a 2.5D pet'), 62, 304, en ? 35 : 39, 525, cyan, 700);

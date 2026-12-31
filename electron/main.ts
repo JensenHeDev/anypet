@@ -13,7 +13,8 @@ import {
   shell,
   Tray,
 } from 'electron';
-import fs from 'node:fs';
+import { bundleFile, parseImportFromArgv } from './appFiles';
+import { GITHUB_REPO_URL, GITHUB_RELEASES_URL } from '../src/shared/changelog';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type {
@@ -57,7 +58,7 @@ if (!singleLock) {
   app.quit();
 }
 
-const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL);
 const distDir = path.resolve(__dirname, '..', '..', 'dist');
 const preloadPath = path.join(__dirname, 'preload.js');
 
@@ -68,36 +69,7 @@ let isQuitting = false;
 let runtimeReady = false;
 let stageMouse: 'inactive' | 'forward' | 'capture' | undefined;
 
-function parseImportFromArgv(argv: string[]): AutoImportPayload | null {
-  const importArg = argv.find((a) => a.startsWith('--import='));
-  if (!importArg) return null;
-  const filePath = importArg.slice('--import='.length).replace(/^["']|["']$/g, '');
-  if (!filePath || !fs.existsSync(filePath)) return null;
-
-  const nameArg = argv.find((a) => a.startsWith('--name='));
-  const rawName = nameArg ? nameArg.slice('--name='.length).replace(/^["']|["']$/g, '') : '';
-  const name = rawName || path.basename(filePath, path.extname(filePath)) || '我的新桌宠';
-  const autoDeploy = argv.includes('--auto-deploy');
-
-  const ext = path.extname(filePath).toLowerCase();
-  const mime =
-    ext === '.png'
-      ? 'image/png'
-      : ext === '.webp'
-      ? 'image/webp'
-      : ext === '.gif'
-      ? 'image/gif'
-      : 'image/jpeg';
-  const buf = fs.readFileSync(filePath);
-  return {
-    id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
-    name,
-    autoDeploy,
-  };
-}
-
-let pendingImport: AutoImportPayload | null = parseImportFromArgv(process.argv);
+let pendingImport: AutoImportPayload | null = singleLock ? parseImportFromArgv(process.argv) : null;
 
 const petStore = new PetStore();
 let layout: StageLayout;
@@ -187,17 +159,8 @@ function getViewUrl(view: 'stage' | 'studio' | 'recovery'): string {
 
 function registerAppProtocol(): void {
   protocol.handle('app', (request) => {
-    const url = new URL(request.url);
-    let relPath = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-    if (!relPath || relPath === '/') relPath = 'index.html';
-
-    const resolved = path.resolve(distDir, relPath);
-    if (!resolved.startsWith(distDir)) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    if (!fs.existsSync(resolved)) {
-      return new Response('Not Found', { status: 404 });
-    }
+    const resolved = bundleFile(distDir, request.url);
+    if (!resolved) return new Response('Not Found', { status: 404 });
     return net.fetch(pathToFileURL(resolved).toString());
   });
 }
@@ -311,7 +274,7 @@ function selectStageScreen(displayId: number, pinned: boolean, recall = false) {
 
 // A native menu can stay open across a boss-key press or a focus change.
 function canSummon() {
-  return !petStore.recovering && !windowIpc.focus && stageWin && !stageWin.isDestroyed() &&
+  return !petStore.recovering && !windowIpc.screenLocked && !windowIpc.focus && stageWin && !stageWin.isDestroyed() &&
     petStore.loadState().pets.some(p => p.active && p.imageDataUrl);
 }
 
@@ -345,6 +308,12 @@ function screenMenu(active: boolean): Electron.MenuItemConstructorOptions[] {
   ];
 }
 
+function protectView(win: BrowserWindow) {
+  // Only the main process switches views. External project links use explicit IPC.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+}
+
 function createStageWindow(): void {
   const display = targetDisplay() ?? screen.getPrimaryDisplay();
   stageDisplay = { id: display.id, scale: display.scaleFactor, bounds: stageBounds(display) };
@@ -366,6 +335,7 @@ function createStageWindow(): void {
     },
   });
 
+  protectView(stageWin);
   stageWin.setAlwaysOnTop(true, 'screen-saver');
   stageWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   stageMouse = undefined;
@@ -419,6 +389,7 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
     },
   });
 
+  protectView(studioWin);
   studioWin.once('ready-to-show', () => {
     studioWin?.show();
     studioWin?.focus();
@@ -634,6 +605,22 @@ function setupIpc(): void {
     notify: notifyReminder, imported: broadcastState,
     focusChanged() { syncStageMouse(true); rebuildTrayMenu(); },
   }));
+  // Both windows have wardrobe controls, but only the studio edits saved
+  // photos, reminder rules, startup options or the update lifecycle.
+  function fromStage(event: Electron.IpcMainInvokeEvent) {
+    if (event.sender === stageWin?.webContents) {
+      windowIpc.requireStage(event);
+      if (petStore.recovering || windowIpc.screenLocked || windowIpc.focus) throw new StoreError('paused');
+      return true;
+    }
+    windowIpc.requireStudio(event);
+    return false;
+  }
+  function requireVisible(id: string) {
+    if (!petStore.loadState().pets.some(p => p.id === id && p.active && p.imageDataUrl)) {
+      throw new StoreError('changed');
+    }
+  }
   ipcMain.handle('pet:upsert', (event, pet: PetProfile, expectedCreatedAt?: number) => {
     windowIpc.requireStudio(event);
     const { isNewOrActivated } = petStore.upsertPet(pet, expectedCreatedAt);
@@ -650,7 +637,13 @@ function setupIpc(): void {
     return payload;
   });
 
-  ipcMain.handle('pet:patch', (_e, id: string, partial: Partial<PetProfile>) => {
+  ipcMain.handle('pet:patch', (event, id: string, partial: Partial<PetProfile>) => {
+    if (fromStage(event)) {
+      requireVisible(id);
+      const allowed = ['scale', 'liveliness', 'eyes', 'outlineEnabled', 'flipOnWalk', 'active'];
+      if (Object.keys(partial).some(k => !allowed.includes(k)) ||
+          ('active' in partial && partial.active !== false)) throw new Error('仅限工坊操作');
+    }
     const { isNewOrActivated } = petStore.patchPet(id, partial);
     broadcastState();
     if (isNewOrActivated) {
@@ -666,12 +659,14 @@ function setupIpc(): void {
     return count;
   });
 
-  ipcMain.handle('pet:delete', (_e, id: string) => {
+  ipcMain.handle('pet:delete', (event, id: string) => {
+    windowIpc.requireStudio(event);
     petStore.deletePet(id);
     broadcastState();
   });
 
-  ipcMain.handle('pet:duplicate', (_e, id: string) => {
+  ipcMain.handle('pet:duplicate', (event, id: string) => {
+    if (fromStage(event)) requireVisible(id);
     const { clonedId } = petStore.duplicatePet(id);
     broadcastState();
     if (clonedId) {
@@ -679,12 +674,14 @@ function setupIpc(): void {
     }
   });
 
-  ipcMain.handle('pet:stow-all', () => {
+  ipcMain.handle('pet:stow-all', event => {
+    fromStage(event);
     petStore.stowAllPets();
     broadcastState();
   });
 
-  ipcMain.handle('pet:restore-stowed', () => {
+  ipcMain.handle('pet:restore-stowed', event => {
+    windowIpc.requireStudio(event);
     const { restoredIds } = petStore.restoreStowedPets();
     broadcastState();
     for (const id of restoredIds) {
@@ -692,12 +689,17 @@ function setupIpc(): void {
     }
   });
 
-  ipcMain.handle('studio:profile', (_e, petId: string) => {
+  ipcMain.handle('studio:profile', (event, petId: string) => {
+    windowIpc.requireStage(event);
     const pet = petStore.loadState().pets.find(p => p.id === petId);
     if (pet) openStudioWindow(undefined, `profile:${pet.clonedFrom ?? pet.id}`);
   });
 
-  ipcMain.handle('settings:update', (_e, partial: Partial<GlobalSettings>) => {
+  ipcMain.handle('settings:update', (event, partial: Partial<GlobalSettings>) => {
+    if (fromStage(event) && Object.keys(partial).some(key =>
+      !['movementMode', 'petInteractionsEnabled', 'autonomousEnabled', 'collisionsEnabled'].includes(key))) {
+      throw new Error('仅限工坊操作');
+    }
     petStore.updateSettings(partial);
     if (typeof partial.autoLaunch === 'boolean') {
       syncAutoLaunch(partial.autoLaunch);
@@ -708,54 +710,69 @@ function setupIpc(): void {
     }
   });
 
-  ipcMain.handle('stage:test-bubble', (_e, payload: StageBubblePayload) => {
+  ipcMain.handle('stage:test-bubble', (event, payload: StageBubblePayload) => {
+    windowIpc.requireStudio(event);
     if (!petStore.recovering && !windowIpc.screenLocked && !windowIpc.focus?.muted && stageWin && !stageWin.isDestroyed()) {
       stageWin.webContents.send('stage:bubble', payload);
     }
   });
 
   ipcMain.on('stage:set-ignore-mouse', (event, ignore: boolean) => {
-    if (event.sender === stageWin?.webContents) syncStageMouse(ignore);
+    if (stageWin && !stageWin.isDestroyed() && event.sender === stageWin.webContents &&
+        event.senderFrame === stageWin.webContents.mainFrame && typeof ignore === 'boolean') syncStageMouse(ignore);
   });
 
-  ipcMain.handle('studio:open', (_e, editPetId?: string) => {
+  ipcMain.handle('studio:open', (event, editPetId?: string) => {
+    windowIpc.requireStage(event);
     openStudioWindow(editPetId);
   });
 
-  ipcMain.handle('stage:summon-all', () => {
-    stageWin?.webContents.send('stage:summon');
+  ipcMain.handle('stage:summon-all', event => {
+    windowIpc.requireStudio(event);
+    if (canSummon()) stageWin?.webContents.send('stage:summon');
   });
 
-  // Update IPC handlers
-  ipcMain.handle('update:get-state', () => updateService.getState());
-  ipcMain.handle('update:check', async (_e, options?: { silent?: boolean }) => {
+  ipcMain.handle('update:get-state', event => {
+    windowIpc.requireStudio(event);
+    return updateService.getState();
+  });
+  ipcMain.handle('update:check', async (event, options?: { silent?: boolean }) => {
+    windowIpc.requireStudio(event);
     const result = await updateService.checkForUpdates(options);
     handleUpdateCheck(result);
     return result;
   });
-  ipcMain.handle('update:download', (_e, options?: { useMirror?: boolean }) =>
-    updateService.downloadUpdate(options)
-  );
-  ipcMain.handle('update:cancel', () => updateService.cancelDownload());
-  ipcMain.handle('update:install', (_e, options?: { silent?: boolean }) =>
-    updateService.installUpdate(options, () => {
+  ipcMain.handle('update:download', (event, options?: { useMirror?: boolean }) => {
+    windowIpc.requireStudio(event);
+    return updateService.downloadUpdate(options);
+  });
+  ipcMain.handle('update:cancel', event => {
+    windowIpc.requireStudio(event);
+    return updateService.cancelDownload();
+  });
+  ipcMain.handle('update:install', (event, options?: { silent?: boolean }) => {
+    windowIpc.requireStudio(event);
+    return updateService.installUpdate(options, () => {
       isQuitting = true;
       app.quit();
-    })
-  );
-  ipcMain.handle('app:open-external', async (_e, url: string) => {
-    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    });
+  });
+  ipcMain.handle('app:open-external', async (event, url: string) => {
+    windowIpc.requireStudio(event);
+    const tag = GITHUB_RELEASES_URL + '/tag/v';
+    if (url === GITHUB_REPO_URL || url === GITHUB_RELEASES_URL ||
+        (typeof url === 'string' && url.startsWith(tag) && /^\d+\.\d+\.\d+$/.test(url.slice(tag.length)))) {
       await shell.openExternal(url);
     }
   });
 }
 
-app.on('second-instance', (_event, commandLine) => {
+app.on('second-instance', (_event, commandLine, workingDirectory) => {
   if (!runtimeReady || petStore.recovering) {
     studioWin?.focus();
     return;
   }
-  const payload = parseImportFromArgv(commandLine);
+  const payload = parseImportFromArgv(commandLine, workingDirectory);
   if (payload) {
     if (studioWin && !studioWin.isDestroyed()) {
       openStudioWindow();
@@ -785,7 +802,8 @@ function startRuntime(initialState: AppStatePayload) {
   setupIpc();
   createStageWindow();
   setupTray();
-  windowIpc.refreshSchedule();
+  if (powerMonitor.getSystemIdleState?.(1) === 'locked') windowIpc.setScreenLocked(true);
+  else windowIpc.refreshSchedule();
   const lock = (locked: boolean) => {
     windowIpc.setScreenLocked(locked);
     syncStageMouse(true);
@@ -831,7 +849,8 @@ app.whenReady().then(() => {
   // This is the only bridge enabled on a failed boot. No stage, tray,
   // update checks, settings sync or automatic saves until a verified load.
   ipcMain.handle('store:recovery', async (event, action: RecoveryAction, id?: string): Promise<RecoveryInfo> => {
-    if (!studioWin || event.sender !== studioWin.webContents) throw new StoreError('paused');
+    if (!studioWin || studioWin.isDestroyed() || event.sender !== studioWin.webContents ||
+        event.senderFrame !== studioWin.webContents.mainFrame) throw new StoreError('paused');
     return handleRecovery(petStore, {
       pause() {
         windowIpc?.pauseSchedule();

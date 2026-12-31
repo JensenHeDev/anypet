@@ -44,7 +44,12 @@ async function run() {
   let studioWin;
   let wall = Date.now();
   const bridge = registerWindowIpc(() => ({ store, studioWin }), undefined, () => ({ wall, steady: 0 }));
-  ipcMain.handle('settings:update', (_, data) => { store.updateSettings(data); bridge.broadcast(); });
+  let beforeSave;
+  ipcMain.handle('settings:update', async (_, data) => {
+    if (data.reminders) await beforeSave?.();
+    store.updateSettings(data);
+    bridge.broadcast();
+  });
   ipcMain.handle('studio:manage-pets', (_, ids, action) => {
     const count = store.managePets(ids, action);
     if (count) bridge.broadcast();
@@ -197,7 +202,33 @@ async function run() {
     target.selectedIndex = 1;
     target.dispatchEvent(new Event('change', { bubbles: true }));
   });
+  const changeInterval = value => evaluate(value => {
+    const input = [...document.querySelectorAll('[aria-label="间隔分钟"]')].at(-1);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+  for (const value of ['', '0', '2.5', '481']) {
+    await changeInterval(value);
+    await click('保存提醒设置');
+    await see('间隔需为');
+    assert.equal(store.loadState().settings.reminders.length, 0);
+  }
+  await changeInterval('60');
+  beforeSave = () => { throw Error('simulated write failure'); };
   await click('保存提醒设置');
+  await see('提醒保存失败');
+  assert.equal(store.loadState().settings.reminders.length, 0);
+  let finishReminderSave;
+  beforeSave = () => new Promise(resolve => { finishReminderSave = resolve; });
+  await click('保存提醒设置');
+  await see('正在保存…');
+  assert.ok(await evaluate(() => [...document.querySelectorAll('button:disabled')]
+    .some(b => b.innerText === '保存提醒设置')));
+  await changeInterval('37');
+  finishReminderSave();
+  beforeSave = undefined;
+  await see('修改尚未保存');
+  assert.equal(await evaluate(() => [...document.querySelectorAll('[aria-label="间隔分钟"]')].at(-1).value), '37');
   const saved = store.loadState().settings.reminders;
   assert.equal(saved[0].petId, store.loadState().pets[0].id);
   assert.equal(new Set(saved.map(r => r.id)).size, 6, 'each selection has an independent ID');

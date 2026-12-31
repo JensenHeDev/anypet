@@ -91,7 +91,7 @@ export class ReminderScheduler {
     this.previousActive = false;
   }
 
-  check({ settings, pets }: AppStatePayload, now: ClockReading, endEarly = false): ScheduleResult {
+  check({ settings, pets }: AppStatePayload, now: ClockReading, endEarly = false, locked = false): ScheduleResult {
     const active = pets.some(p => p.active && p.imageDataUrl);
     const session = this.session;
     const ticks = this.ticks(now);
@@ -140,9 +140,9 @@ export class ReminderScheduler {
         // on the other hand, consumes the occurrence even if ended early.
         const targetIn = -(date.getSeconds() * 1000 + date.getMilliseconds());
         const mutedAtTarget = session?.muted && targetIn < left;
-        if (!active && !mutedAtTarget) continue;
+        if (!active && !mutedAtTarget && !locked) continue;
         clock.days.set(time, day);
-        if (!mutedAtTarget) enqueue(rule.message, rule.petId);
+        if (!locked && !mutedAtTarget) enqueue(rule.message, rule.petId);
       } else if (rule.kind === 'interval') {
         const minutes = rule.intervalMinutes ?? 45;
         if (!Number.isFinite(minutes)) continue;
@@ -154,7 +154,7 @@ export class ReminderScheduler {
           // A wake-up can cross the mute boundary and several interval ticks.
           // Do not replay a tick that was due during a muted session.
           const wasMuted = session?.muted && dueIn < left;
-          if (active && this.previousActive && !quiet && !wasMuted) enqueue(rule.message, rule.petId);
+          if (!locked && active && this.previousActive && !quiet && !wasMuted) enqueue(rule.message, rule.petId);
         }
         this.rules.set(rule.id, { due: ticks + period, period });
       }
@@ -166,7 +166,7 @@ export class ReminderScheduler {
       this.recentUntil = ticks + 12_000;
       result.bubble = { tone: 'reminder', text: [...messages].join(' · '), durationMs: 12_000 };
       if (recipients.size === 1) result.bubble.petId = recipients.values().next().value;
-    } else if (!endEarly && left <= 0 && !session?.muted && active && this.previousActive && ticks >= this.recentUntil) {
+    } else if (!locked && !endEarly && left <= 0 && !session?.muted && active && this.previousActive && ticks >= this.recentUntil) {
       const plan = this.session?.pomodoro;
       const text = plan ? (plan.phase === 'rest' ? `休息 ${plan.rest} 分钟，起来走走吧！`
         : `第 ${plan.round} 轮专注开始，一起加油！`)
@@ -174,11 +174,12 @@ export class ReminderScheduler {
       result.bubble = { tone: 'reminder', text, durationMs: 6500, focusComplete: true };
     }
     this.previousActive = active;
-    // No polling while fully stowed. An outstanding focus session still
-    // gets its one deadline so the tray can return to the normal state.
-    if (this.session || (active && enabled.size)) {
+    // Unlock checks once under the lock policy before delivery resumes.
+    // Keep only phase deadlines while locked or fully stowed.
+    const poll = active && !locked;
+    if (this.session || (poll && enabled.size)) {
       const deadline = this.session ? Math.ceil(this.session.due - ticks) : Infinity;
-      result.delay = active ? Math.min(1000, deadline) : deadline;
+      result.delay = poll ? Math.min(1000, deadline) : deadline;
     }
     return result;
   }

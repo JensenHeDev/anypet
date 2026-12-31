@@ -18,6 +18,8 @@ export const GITHUB_RAW_PACKAGE_JSON = `https://raw.githubusercontent.com/${GITH
 const DOWNLOAD_MIRRORS = ['https://gh-proxy.com/', 'https://ghfast.top/'];
 const CHECK_TIMEOUT_MS = 12_000;
 const API_TIMEOUT_MS = 6_500;
+const DOWNLOAD_IDLE_MS = 120_000;
+const MAX_INSTALLER_BYTES = 512 * 1024 * 1024;
 
 interface GithubReleaseAsset {
   name?: string;
@@ -122,13 +124,11 @@ export class UpdateService {
     init: RequestInit,
     timeoutMs: number
   ): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await this.host.request(url, { ...init, signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    // Headers alone do not complete a check. Keep the deadline through
+    // json()/text(), and release unused error pages and redirect bodies.
+    const response = await this.host.request(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok || url === GITHUB_LATEST_WEB) void response.body?.cancel().catch(() => {});
+    return response;
   }
 
   /**
@@ -490,6 +490,7 @@ export class UpdateService {
         if (res.ok && res.body) {
           return res;
         }
+        void res.body?.cancel().catch(() => {});
         lastError = new Error(`HTTP ${res.status}`);
       } catch (err) {
         if (signal.aborted) throw err;
@@ -517,6 +518,7 @@ export class UpdateService {
     });
 
     const part = target.file + '.' + randomUUID() + '.part';
+    const idle = setTimeout(() => controller.abort('idle'), DOWNLOAD_IDLE_MS);
     try {
       fs.mkdirSync(this.host.directory, { recursive: true });
       const res = await this.fetchAssetStream(
@@ -524,12 +526,21 @@ export class UpdateService {
       );
       const headerLen = Number(res.headers.get('content-length')) || 0;
       const totalBytes = target.size || headerLen;
+      if (totalBytes > MAX_INSTALLER_BYTES || (headerLen && target.size && headerLen !== target.size)) {
+        void res.body?.cancel().catch(() => {});
+        throw new Error('安装包长度与发布信息不符，请重新下载');
+      }
       let transferred = 0;
       let lastEmit = Date.now();
       let lastBytes = 0;
       const progress = new Transform({
         transform: (chunk, _encoding, next) => {
           transferred += chunk.length;
+          if (transferred > (totalBytes || MAX_INSTALLER_BYTES)) {
+            next(new Error('安装包超过预期大小，已停止下载'));
+            return;
+          }
+          idle.refresh();
           const now = Date.now();
           if (now - lastEmit >= 250) {
             this.emit({
@@ -547,6 +558,7 @@ export class UpdateService {
         Readable.fromWeb(res.body! as import('node:stream/web').ReadableStream<Uint8Array>),
         progress, fs.createWriteStream(part, { flags: 'wx' }), { signal: controller.signal }
       );
+      clearTimeout(idle);
       controller.signal.throwIfAborted();
       if (!transferred || (headerLen && transferred !== headerLen) ||
           (target.size && transferred !== target.size) || fs.statSync(part).size !== transferred) {
@@ -556,6 +568,9 @@ export class UpdateService {
       return await this.verify(target, { totalBytes: transferred, transferredBytes: transferred });
     } catch (err) {
       try { fs.unlinkSync(part); } catch { /* Nothing reusable at this unique partial path. */ }
+      if (controller.signal.reason === 'idle') {
+        return this.emit({ stage: 'error', bytesPerSecond: 0, error: '下载长时间没有响应，请重试。' });
+      }
       if (controller.signal.aborted) {
         return this.emit({
           stage: 'available', transferredBytes: 0, percent: 0, bytesPerSecond: 0, error: undefined,
@@ -566,6 +581,7 @@ export class UpdateService {
         error: '下载安装包失败：' + (err instanceof Error ? err.message : '请检查网络后重试'),
       });
     } finally {
+      clearTimeout(idle);
       this.abortController = null;
     }
   }

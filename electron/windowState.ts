@@ -11,7 +11,9 @@ function stageSettings({ settings: s }: AppStatePayload) {
 }
 
 function renderPet(pet: PetProfile): PetProfile {
+  const missing = pet.missingImages?.filter(key => key !== 'original' && key !== 'main');
   return {
+    ...(missing?.length && { missingImages: missing }),
     ...fields(pet, ['id', 'active', 'createdAt', 'clonedFrom']),
     ...packPet(pet, { lines: true, progress: true }),
   };

@@ -66,6 +66,37 @@ test('a stopped or stowed Pomodoro cannot replay missed alarms on restore', () =
   assert.deepEqual(check(10), {});
 });
 
+test('lock consumes reminders without polling or suppressing the first audible Pomodoro change', () => {
+  const { scheduler, state, now, check } = fixture(daily('08:01'), interval(1));
+  now.wall += 5000;
+  scheduler.startPomodoro({ work: 1, rest: 1, rounds: 2 }, now);
+  check();
+  const locked = () => scheduler.check(state, now, false, true);
+  assert.deepEqual(locked(), { delay: minute });
+  now.wall += 55_000;
+  now.steady += 55_000;
+  assert.deepEqual(locked(), { delay: 5000 });
+  assert.equal(check().bubble, undefined, 'no daily replay in the same minute');
+  assert.match(check(5 / 60).bubble!.text, /活动一下/);
+  now.wall += 59_000;
+  now.steady += 59_000;
+  state.settings.reminders = [daily('08:02')];
+  assert.deepEqual(locked(), { delay: 1000 });
+  assert.equal(check().bubble, undefined);
+  assert.match(check(1 / 60).bubble!.text, /第 2 轮/);
+  assert.deepEqual(scheduler.check(state, now, true, true), {});
+});
+
+test('a locked idle stage needs no periodic wake-ups and consumes overdue intervals on unlock', () => {
+  const { scheduler, state, now, check } = fixture(interval(1));
+  check();
+  assert.deepEqual(scheduler.check(state, now, false, true), {});
+  now.wall += 10 * minute;
+  assert.deepEqual(scheduler.check(state, now, false, true), {});
+  assert.equal(check().bubble, undefined);
+  assert.equal(check(1).bubble?.text, '活动一下');
+});
+
 test('reminders use their selected main pet with an automatic fallback when stowed', () => {
   const rule = interval(1);
   const { check, state } = fixture(rule);

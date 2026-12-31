@@ -711,6 +711,8 @@ export default function CutoutEditor({
             onAutoDeployed(profile);
           }
         }
+      } catch {
+        if (!cancelled) setErrorMsg('导入或投放失败，请检查图片格式和存档后重试。');
       } finally {
         if (!cancelled) {
           setDocumentBusy(false);
@@ -888,6 +890,7 @@ export default function CutoutEditor({
 
   // Keep preview entity synced
   useEffect(() => {
+    previewRendererRef.current.pruneCache(liveProfile ? [liveProfile] : []);
     if (!liveProfile) {
       previewEntityRef.current = null;
       return;

@@ -29,7 +29,10 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     getBounds() { return this.bounds; }
     setBounds(next) { this.bounds = next; }
     sent = [];
-    webContents = { send: (...message) => this.sent.push(message), mainFrame: {} };
+    webContents = Object.assign(new EventEmitter(), {
+      send: (...message) => this.sent.push(message), mainFrame: {},
+      setWindowOpenHandler: handler => { this.open = handler; },
+    });
     loadURL(url) {
       this.url = url;
       if (url.includes('view=stage')) { stage = this; stages++; }
@@ -61,7 +64,9 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   });
   const notifications = [];
   const powerMonitor = new EventEmitter();
+  const opened = [];
   const host = {
+    shell: { openExternal: url => opened.push(url) },
     powerMonitor,
     Notification: class extends EventEmitter {
       static isSupported() { return true; }
@@ -292,13 +297,41 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   assert.deepEqual(stage.mouse, forwarding);
   move(false);
   assert.equal(stage.mouse.ignore, false);
-  actions.get('pet:stow-all')();
+  actions.get('pet:stow-all')(event);
   assert.deepEqual(stage.mouse, inactive);
-  actions.get('pet:restore-stowed')();
+  actions.get('pet:restore-stowed')({ sender: studio.webContents, senderFrame: studio.webContents.mainFrame });
   assert.deepEqual(stage.mouse, forwarding);
 
   const workshop = { sender: studio.webContents, senderFrame: studio.webContents.mainFrame };
   const id = initial[0].id;
+  await t.test('only trusted main frames can change persistent settings, pets and updates', async () => {
+    for (const win of [studio, stage]) {
+      assert.equal(win.open().action, 'deny');
+      let canceled = false;
+      win.webContents.emit('will-navigate', { preventDefault() { canceled = true; } });
+      assert.ok(canceled);
+    }
+    for (const sender of [event, { ...workshop, senderFrame: {} }]) {
+      for (const channel of ['pet:delete', 'pet:restore-stowed', 'stage:test-bubble', 'stage:summon-all',
+        'update:get-state', 'update:download', 'update:cancel', 'update:install']) {
+        assert.throws(() => actions.get(channel)(sender, id), /仅限工坊/);
+      }
+      await assert.rejects(actions.get('update:check')(sender), /仅限工坊/);
+      await assert.rejects(actions.get('app:open-external')(sender, 'https://example.invalid/'), /仅限工坊/);
+      assert.throws(() => actions.get('settings:update')(sender, { autoLaunch: true }), /仅限工坊/);
+      assert.throws(() => actions.get('pet:patch')(sender, id, { name: 'changed' }), /仅限工坊/);
+    }
+    const other = { ...event, senderFrame: {} };
+    for (const channel of ['pet:patch', 'pet:stow-all', 'pet:duplicate', 'settings:update', 'studio:open', 'studio:profile']) {
+      assert.throws(() => actions.get(channel)(other, id, {}), /仅限舞台/);
+    }
+    const url = 'https://github.com/JensenHeDev/anypet/releases/tag/v1.8.1';
+    await actions.get('app:open-external')(workshop, 'https://example.invalid/');
+    await actions.get('app:open-external')(workshop, url);
+    assert.deepEqual(opened, [url]);
+    actions.get('pet:patch')(event, id, { scale: initial[0].scale });
+    actions.get('settings:update')(event, { movementMode: 'roam' });
+  });
   for (const channel of ['studio:memory', 'studio:memory-options', 'studio:clear-memory', 'studio:replay']) {
     const handle = actions.get(channel);
     assert.throws(() => handle(event, id), /仅限工坊/);
@@ -373,7 +406,7 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   assert.deepEqual(studio.sent.at(-1), ['studio:open-modal', 'update']);
   const published = release;
   release = undefined;
-  const update = await actions.get('update:check')({}, { silent: false });
+  const update = await actions.get('update:check')(workshop, { silent: false });
   assert.equal(update.stage, 'error');
 
   const read = () => actions.get('state:get')(event);
@@ -635,6 +668,12 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     powerMonitor.emit('lock-screen');
     assert.deepEqual(read().pets, []);
     wake(1);
+    assert.equal(timer().session.pomodoro.phase, 'rest');
+    assert.equal(actions.get('stage:invitation')(event, [id]), null);
+    assert.equal(actions.get('stage:positions')(event, points), false);
+    assert.equal(actions.get('stage:reaction')(event, id, { mood: 'happy' }), null);
+    assert.equal(actions.get('stage:begin-catch')(event, initial[0].id, initial[1].id), null);
+    assert.equal(play('ball'), 'locked');
     powerMonitor.emit('unlock-screen');
     assert.equal(timer().session.pomodoro.phase, 'rest');
     assert.ok(read().pets.length);
@@ -646,12 +685,26 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     assert.equal(notifications.length, first);
     assert.equal(disk(), before);
   });
+  await t.test('an automatic work phase retires a replay requested at the end of a break', async () => {
+    settings({ reminders: [], lockedClickThrough: false });
+    assert.ok(actions.get('studio:pomodoro')(workshop, { work: 1, rest: 1, rounds: 2 }));
+    wake(1);
+    const replay = play('ball');
+    const pendingTicket = ticket();
+    wake(1);
+    assert.equal(take(pendingTicket), null);
+    assert.equal(await replay, 'focusing');
+    const current = actions.get('studio:timer')(workshop);
+    assert.ok(actions.get('studio:stop-timer')(workshop, current.revision));
+  });
   await t.test('closed studio uses one notification and opens the update center only on click', async () => {
     const first = notifications.length;
     const previous = studio;
-    studio.emit('closed');
     release = published;
-    for (let i = 0; i < 2; i++) await actions.get('update:check')({}, { silent: true });
+    const background = actions.get('update:check')(workshop, { silent: true });
+    studio.emit('closed');
+    await background;
+    await assert.rejects(actions.get('update:check')(workshop, { silent: true }), /仅限工坊/);
     assert.equal(notifications.length, first + 1);
     assert.equal(studio, previous);
     assert.equal(read().settings.lastUpdatePromptVersion, undefined);

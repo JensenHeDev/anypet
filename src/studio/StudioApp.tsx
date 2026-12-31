@@ -84,10 +84,12 @@ export default function StudioApp() {
 
   const showWardrobeToast = (text: string, isError = false) => {
     setWardrobeToast({ text, isError });
-    window.setTimeout(() => {
-      setWardrobeToast((curr) => (curr?.text === text ? null : curr));
-    }, 3200);
   };
+  useEffect(() => {
+    if (!wardrobeToast) return;
+    const timer = window.setTimeout(() => setWardrobeToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [wardrobeToast]);
 
   const editRequest = useRef(0);
   const openEditor = async (id: string) => {
@@ -107,9 +109,11 @@ export default function StudioApp() {
   useEffect(() => {
     let mounted = true;
     let receivedUpdate = false;
+    let receivedState: StudioState | undefined;
     Promise.all([window.anypet.getStudioState(), window.anypet.getUpdateState()]).then(
       ([initial, initialUpdate]) => {
         if (!mounted) return;
+        initial = receivedState ?? initial;
         setState(initial);
         if (!receivedUpdate) setUpdateState(initialUpdate);
         setInitialized(true);
@@ -144,6 +148,7 @@ export default function StudioApp() {
     });
 
     const offState = window.anypet.onStudioStateChanged((next) => {
+      receivedState = next;
       if (mounted) setState(next);
     });
 

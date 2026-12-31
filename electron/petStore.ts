@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { reminderTemplates } from '../src/shared/reminderTemplates';
+import { reminderTemplates, validReminder } from '../src/shared/reminderTemplates';
 import { finishImport, prepareImport } from './packCommit';
 import path from 'node:path';
 import {
@@ -36,6 +36,17 @@ import {
 function isUserReminder(rule: PetReminderRule) {
   const template = reminderTemplates.find(t => t.legacyId === rule.id);
   return !template || !isDeepStrictEqual(rule, { id: rule.id, enabled: false, ...template.preset });
+}
+
+// Keep temporary absences (stow, missing image) distinct from a deleted recipient.
+// Apply to stale editor submissions as well as stored references.
+function resolveRecipients(rules: PetReminderRule[], pets: PetProfile[]) {
+  const mains = new Set(pets.filter(p => !p.clonedFrom).map(p => p.id));
+  return rules.map(rule => {
+    if (rule.petId === undefined || mains.has(rule.petId)) return rule;
+    const { petId, ...automatic } = rule;
+    return automatic;
+  });
 }
 
 const DEFAULT_SETTINGS: GlobalSettings = {
@@ -558,7 +569,7 @@ export class PetStore {
         lastStowedPetIds: Array.isArray(raw.settings?.lastStowedPetIds)
           ? raw.settings!.lastStowedPetIds
           : [],
-        reminders: (settings.reminders ?? []).filter(isUserReminder),
+        reminders: resolveRecipients((settings.reminders ?? []).filter(isUserReminder), sanitizedPets),
         lastSeenVersion:
           typeof raw.settings?.lastSeenVersion === 'string' &&
           raw.settings.lastSeenVersion.trim()
@@ -648,6 +659,12 @@ export class PetStore {
     if (nextPets.length === current.pets.length) return current;
     const nextState: AppStatePayload = { ...current, pets: nextPets };
     const main = current.pets.find(p => p.id === id && !p.clonedFrom);
+    if (main) {
+      nextState.settings = { ...current.settings,
+        lastStowedPetIds: current.settings.lastStowedPetIds?.filter(key => key !== id),
+        reminders: resolveRecipients(current.settings.reminders ?? [], nextPets),
+      };
+    }
     this.persistState(nextState, main?.id);
     this.state = nextState;
     this.flushProgress();
@@ -717,7 +734,15 @@ export class PetStore {
   public updateSettings(partial: Partial<GlobalSettings>): AppStatePayload {
     const current = this.loadState();
     if ('aiCartoon' in partial) throw new Error('请通过 API 设置修改配置');
-    const nextState = { ...current, settings: { ...current.settings, ...partial } };
+    const settings = { ...current.settings, ...partial };
+    if ('reminders' in partial) {
+      const rules = partial.reminders;
+      if (!Array.isArray(rules) || !rules.every(validReminder) || new Set(rules.map(r => r.id)).size !== rules.length) {
+        throw new Error('请检查提醒时间、内容和重复的提醒编号。');
+      }
+      settings.reminders = resolveRecipients(rules, current.pets);
+    }
+    const nextState = { ...current, settings };
     this.persistState(nextState);
     this.state = nextState;
     return nextState;

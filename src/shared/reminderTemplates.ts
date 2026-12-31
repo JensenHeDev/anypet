@@ -1,5 +1,19 @@
 import type { PetReminderRule } from './types';
 
+export function validReminderSchedule(rule: PetReminderRule) {
+  if (rule.kind === 'daily') return typeof rule.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(rule.time);
+  const minutes = rule.intervalMinutes;
+  return rule.kind === 'interval' && typeof minutes === 'number' && Number.isInteger(minutes) &&
+    minutes >= 1 && minutes <= 480;
+}
+
+export function validReminder(rule: PetReminderRule) {
+  return !!rule && typeof rule.id === 'string' && !!rule.id.trim() && typeof rule.enabled === 'boolean' &&
+    typeof rule.message === 'string' && !!rule.message.trim() &&
+    (rule.petId === undefined || typeof rule.petId === 'string') &&
+    (rule.weekdaysOnly === undefined || typeof rule.weekdaysOnly === 'boolean') && validReminderSchedule(rule);
+}
+
 export type ReminderPreset = Omit<PetReminderRule, 'id' | 'enabled'>;
 
 // Legacy IDs identify the disabled rules that older versions added on first run.

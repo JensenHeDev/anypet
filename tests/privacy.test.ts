@@ -5,7 +5,9 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { KeyProtection } from '../electron/aiCredentials';
 import { cartoonizeWithAi } from '../electron/cartoonService';
+import { bundleFile, parseImportFromArgv } from '../electron/appFiles';
 import { PetStore } from '../electron/petStore';
+import { createStarterPets } from '../electron/starterPets';
 import { editorPet, StageFeed, StudioFeed } from '../electron/windowState';
 import { readIndex } from '../electron/wardrobe';
 import { packPet } from '../src/shared/companion';
@@ -60,6 +62,50 @@ function fixture(t: TestContext, key?: string) {
     .map(n => fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
   return { dir, file, backend, open, a, b, disk };
 }
+
+test('bundled views resolve packaged files only, including through encoded names and directory links', t => {
+  const root = fs.mkdtempSync(path.resolve('build', 'app-files-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundle = path.join(root, 'dist');
+  const sibling = path.join(root, 'dist-assets');
+  fs.mkdirSync(bundle);
+  fs.mkdirSync(sibling);
+  for (const dir of [bundle, sibling]) fs.writeFileSync(path.join(dir, 'index.html'), 'local');
+  fs.symlinkSync(sibling, path.join(bundle, 'link'), 'junction');
+  assert.equal(bundleFile(bundle, 'app://bundle/?view=stage'), path.join(bundle, 'index.html'));
+  for (const url of ['app://other/index.html', 'app://bundle/%', 'app://bundle/missing.png',
+    'app://bundle/..%2fdist-assets/index.html', 'app://bundle/link/index.html', 'app://bundle/..%5cdist-assets/index.html']) {
+    assert.equal(bundleFile(bundle, url), undefined);
+  }
+});
+
+test('command-line imports use the sending directory and skip unreadable or oversized inputs', t => {
+  const root = fs.mkdtempSync(path.resolve('build', 'app-import-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sample = Buffer.from('89504e470d0a1a0a', 'hex');
+  fs.writeFileSync(path.join(root, 'local.png'), sample);
+  fs.writeFileSync(path.join(root, 'other.png'), 'not an image');
+  const large = path.join(root, 'big.png');
+  fs.writeFileSync(large, sample);
+  fs.truncateSync(large, 33 * 1024 * 1024);
+  for (const name of ['.', 'missing', 'other.png', 'big.png']) {
+    assert.equal(parseImportFromArgv(['--import=' + name], root), null);
+  }
+  const result = parseImportFromArgv(['--import="local.png"', '--name=小猫', '--auto-deploy'], root);
+  assert.equal(result?.name, '小猫');
+  assert.equal(result?.autoDeploy, true);
+  assert.equal(result?.dataUrl, 'data:image/png;base64,' + sample.toString('base64'));
+});
+
+test('the stage can fall back to the main sprite for a missing pose without seeing photo status', () => {
+  const pet = createStarterPets(1)[0];
+  pet.active = true;
+  pet.missingImages = ['sleep', 'original'];
+  const feed = new StageFeed();
+  const state = { pets: [pet], settings: { lockedClickThrough: false, soundEnabled: false, groundOffset: 0 } };
+  assert.deepEqual(feed.initial(state).pets[0].missingImages, ['sleep']);
+  assert.deepEqual(feed.update(state).pets[0].missingImages, ['sleep']);
+});
 
 test('cold start, sound, lines and stow avoid original reads and repeated sprite IPC', t => {
   const { dir, open, a, b } = fixture(t, legacy);

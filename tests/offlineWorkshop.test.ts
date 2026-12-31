@@ -49,6 +49,14 @@ test('failed, incomplete, misdirected and malformed downloads never produce a ca
   }
 });
 
+test('a rejected model manifest releases its response stream', async t => {
+  let canceled = false;
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response(new ReadableStream({ cancel() { canceled = true; } }), { status: 503 }));
+  await assert.rejects(downloadModel(new AbortController().signal, () => {}));
+  assert.equal(canceled, true);
+});
+
 test('downloads at most four parts at once and reorders them for inference', async t => {
   let active = 0, peak = 0;
   const chunks = Array.from({ length: 9 }, (_, i) => ({ name: String(i), offsets: [i, i + 1] }));

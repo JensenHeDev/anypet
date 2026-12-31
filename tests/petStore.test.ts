@@ -76,6 +76,36 @@ test('only untouched disabled legacy reminders return to the template picker', t
   assert.deepEqual(store(root).loadState().settings.reminders, edited);
 });
 
+test('removing a main pet clears its stored targets without losing rules or the rest of the group', t => {
+  const root = sandbox(t), db = store(root);
+  const [a, b] = db.loadState().pets;
+  db.managePets([a.id, b.id], 'deploy');
+  const rule = { id: 'r', kind: 'daily' as const, time: '10:00', enabled: true, message: '午休' };
+  db.updateSettings({ reminders: [{ ...rule, petId: a.id }, { ...rule, id: 's', petId: b.id }] });
+  db.stowAllPets();
+  db.deletePet(a.id);
+  for (const settings of [db.loadState().settings, readIndex(directory(root)).settings, store(root).loadState().settings]) {
+    assert.deepEqual(settings.lastStowedPetIds, [b.id]);
+    assert.deepEqual(settings.reminders, [rule, { ...rule, id: 's', petId: b.id }]);
+  }
+  const stale = db.updateSettings({ reminders: [{ ...rule, petId: a.id }] });
+  assert.deepEqual(stale.settings.reminders, [rule]);
+  assert.deepEqual(db.restoreStowedPets().restoredIds, [b.id]);
+});
+
+test('invalid reminder edits cannot replace the last good rules in memory or on disk', t => {
+  const root = sandbox(t), db = store(root);
+  const rule = { id: 'r', kind: 'daily' as const, time: '10:00', enabled: true, message: '喝水' };
+  db.updateSettings({ reminders: [rule] });
+  const file = statePath(directory(root)), before = fs.readFileSync(file);
+  for (const reminders of [[rule, rule], [{ ...rule, id: '' }], [{ ...rule, message: 42 }],
+    [{ ...rule, time: '25:00' }], [{ ...rule, kind: 'interval', intervalMinutes: 1.5 }]]) {
+    assert.throws(() => db.updateSettings({ reminders } as never));
+    assert.deepEqual(db.loadState().settings.reminders, [rule]);
+    assert.deepEqual(fs.readFileSync(file), before);
+  }
+});
+
 test('batch changes save once, preserve other families and reject stale selections', t => {
   const root = sandbox(t);
   const db = store(root);

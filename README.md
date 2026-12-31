@@ -194,6 +194,8 @@ npm run dist
 **互动开关**　右键展开「互动」即可找到「抛掷时撞飞其他桌宠」「主动问候与日常小动作」「桌宠自动打闹/贴贴」三个独立的全局开关。性格、活泼度和台词则按宠物设置。防误触或一键收纳会收起玩具。
 
 ### 4. 命令行快捷导入（可选）
+
+支持 PNG、JPEG、GIF 和 WebP 普通文件，单张最大 32 MiB。相对路径以执行命令的目录为准。
 在安装目录打开 PowerShell，替换示例中的图片路径。省略 `--auto-deploy` 可先在工坊编辑。
 ```powershell
 & ".\万物桌宠 AnyPet.exe" --import="C:\path\to\photo.png" --name="小橘" --auto-deploy

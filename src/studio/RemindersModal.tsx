@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, Check, Clock, MessageCircle, Play, Plus, Timer, Trash2, X } from 'lucide-react';
 import Pomodoro from './Pomodoro';
 import type { PetReminderRule, WardrobePet } from '../shared/types';
-import { reminderTemplates, type ReminderPreset } from '../shared/reminderTemplates';
+import { reminderTemplates, validReminderSchedule, type ReminderPreset } from '../shared/reminderTemplates';
 import './desktopControls.css';
 
 interface RemindersModalProps {
@@ -26,10 +26,26 @@ export default function RemindersModal({
   onTestBubble,
   onClose,
 }: RemindersModalProps) {
-  const [draft, setDraft] = useState<PetReminderRule[]>(() =>
-    reminders.map((r) => ({ ...r }))
-  );
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<PetReminderRule[]>(() => {
+    // Older indexes may have incomplete fields or duplicate IDs. Keep every
+    // row independently editable and leave the stored rules alone until Save.
+    const ids = new Set<string>();
+    return reminders.map(rule => {
+      const id = typeof rule.id === 'string' && rule.id.trim() && !ids.has(rule.id)
+        ? rule.id : 'rem-' + crypto.randomUUID();
+      ids.add(id);
+      const daily = rule.kind === 'daily';
+      return { ...rule, id, enabled: rule.enabled === true && (daily || rule.kind === 'interval'),
+        kind: daily ? 'daily' : 'interval',
+        message: typeof rule.message === 'string' ? rule.message : '',
+        weekdaysOnly: daily ? rule.weekdaysOnly === true : undefined,
+        intervalMinutes: daily ? undefined : rule.intervalMinutes ?? 45 };
+    });
+  });
+  const [saved, setSaved] = useState(draft);
+  const dirty = draft !== saved;
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [addedId, setAddedId] = useState<string>();
   const [savedToast, setSavedToast] = useState(false);
   const [testNotice, setTestNotice] = useState<string | null>(null);
@@ -42,44 +58,66 @@ export default function RemindersModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  useEffect(() => {
+    if (!savedToast) return;
+    const timer = window.setTimeout(() => setSavedToast(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [savedToast]);
+
+  useEffect(() => {
+    if (!testNotice) return;
+    const timer = window.setTimeout(() => setTestNotice(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [testNotice]);
+
   const updateRule = (id: string, patch: Partial<PetReminderRule>) => {
     setDraft((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-    setDirty(true);
+    setSaveError('');
   };
 
   const addRule = (preset: ReminderPreset) => {
     const next = { ...preset, id: `rem-${crypto.randomUUID()}`, enabled: true };
     setDraft(prev => [...prev, next]);
     setAddedId(next.id);
-    setDirty(true);
+    setSaveError('');
   };
 
   const removeRule = (id: string) => {
     setDraft((prev) => prev.filter((r) => r.id !== id));
-    setDirty(true);
+    setSaveError('');
   };
 
   const handleSave = async () => {
+    if (saving) return;
+    if (!draft.every(validReminderSchedule)) {
+      setSaveError('请填写提醒时间，间隔需为 1–480 整分钟。');
+      return;
+    }
+    setSaving(true);
+    setSaveError('');
+    setSavedToast(false);
     const cleaned = draft.map((r) => ({
       ...r,
       message: r.message.trim() || '🐾 主人，别忘了休息一下哦~',
-      time: r.kind === 'daily' ? r.time || '12:00' : undefined,
-      intervalMinutes:
-        r.kind === 'interval'
-          ? Math.max(1, Math.min(480, Math.round(Number(r.intervalMinutes) || 45)))
-          : undefined,
+      time: r.kind === 'daily' ? r.time : undefined,
+      petId: pets.some(p => p.id === r.petId) ? r.petId : undefined,
     }));
-    await onSaveReminders(cleaned);
-    setDraft(cleaned);
-    setDirty(false);
-    setSavedToast(true);
-    window.setTimeout(() => setSavedToast(false), 1800);
+    try {
+      await onSaveReminders(cleaned);
+      setSaved(cleaned);
+      // A slow disk write must not overwrite edits made since the click.
+      setDraft(current => current === draft ? cleaned : current);
+      setSavedToast(true);
+    } catch {
+      setSaveError('提醒保存失败，修改已保留，请检查存档后重试。');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleTest = (msg: string, petId?: string) => {
     if (!hasActivePets) {
       setTestNotice('当前桌面没有活跃桌宠，请先放一只上桌面再测试气泡效果');
-      window.setTimeout(() => setTestNotice(null), 2600);
       return;
     }
     setTestNotice(null);
@@ -301,7 +339,8 @@ export default function RemindersModal({
                             type="time"
                             aria-label="提醒时间"
                             autoFocus={rule.id === addedId}
-                            value={rule.time || '12:00'}
+                            value={rule.time ?? ''}
+                            aria-invalid={!validReminderSchedule(rule)}
                             onChange={(e) => updateRule(rule.id, { time: e.target.value })}
                             style={{
                               padding: '3px 7px',
@@ -350,10 +389,12 @@ export default function RemindersModal({
                             autoFocus={rule.id === addedId}
                             min={1}
                             max={480}
-                            value={rule.intervalMinutes ?? 45}
+                            aria-label="间隔分钟"
+                            aria-invalid={!validReminderSchedule(rule)}
+                            value={rule.intervalMinutes ?? ''}
                             onChange={(e) =>
                               updateRule(rule.id, {
-                                intervalMinutes: Number.parseInt(e.target.value, 10) || 45,
+                                intervalMinutes: e.target.value === '' ? undefined : Number(e.target.value),
                               })
                             }
                             style={{
@@ -458,7 +499,8 @@ export default function RemindersModal({
           }}
         >
           <span style={{ fontSize: 12, color: savedToast && !dirty ? '#86efac' : '#94a3b8' }}>
-            {savedToast && !dirty ? (
+            {saveError ? <span role="alert" style={{ color: '#ffabab' }}>{saveError}</span>
+              : saving ? '正在保存…' : savedToast && !dirty ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Check size={14} /> 提醒配置已保存并立即生效！
               </span>
@@ -486,6 +528,7 @@ export default function RemindersModal({
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => void handleSave()}
               style={{
                 padding: '7px 16px',

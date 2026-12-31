@@ -190,7 +190,7 @@ The first interaction each day earns three extra points. Each activity can earn 
 Under **互动**, throw collisions, proactive greetings and automatic group play have separate switches that apply to all pets. Each pet has its own personality, activity setting and dialogue. Stowing all pets or enabling click-through clears the current toy.
 
 ### 4. CLI Quick Import (Optional)
-Run PowerShell in the installation folder and replace the example photo path. Omit `--auto-deploy` to edit the photo in Studio first.
+Run PowerShell in the installation folder and replace the example photo path. The importer accepts regular PNG, JPEG, GIF and WebP files up to 32 MiB. Relative paths start in the directory where you run the command. Omit `--auto-deploy` to edit the photo in Studio first.
 
 ```powershell
 & ".\万物桌宠 AnyPet.exe" --import="C:\path\to\photo.png" --name="Mochi" --auto-deploy

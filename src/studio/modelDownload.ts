@@ -15,7 +15,10 @@ export async function downloadModel(signal: AbortSignal, progress: (ratio: numbe
   const get = async (url: URL, limit: number, requestSignal: AbortSignal) => {
     requestSignal.throwIfAborted();
     const response = await fetch(url, { signal: requestSignal, credentials: 'omit', redirect: 'error' });
-    if (!response.ok || !response.body) throw new Error('Resource unavailable');
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('Resource unavailable');
+    }
     const reader = response.body.getReader();
     const parts: BlobPart[] = [];
     let received = 0;

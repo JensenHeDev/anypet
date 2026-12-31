@@ -258,6 +258,51 @@ test('offline and truncated transfers leave no reusable partial file', async t =
   assert.equal((await f.service.downloadUpdate()).stage, 'downloaded');
 });
 
+test('unused error pages are canceled before trying a download mirror', async t => {
+  const f = fixture(t);
+  await f.service.checkForUpdates();
+  let canceled = false;
+  f.routes.set(direct, () => new Response(new ReadableStream({ cancel() { canceled = true; } }), { status: 503 }));
+  f.routes.set(mirror + direct, () => {
+    assert.equal(canceled, true);
+    return new Response(bytes);
+  });
+  assert.equal((await f.service.downloadUpdate({ fallbackMirror: true })).stage, 'downloaded');
+});
+
+test('an oversized stream stops before EOF and cannot leave a partial installer', { timeout: 5000 }, async t => {
+  const f = fixture(t);
+  await f.service.checkForUpdates();
+  let canceled = false;
+  f.routes.set(direct, () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array(bytes.length + 1)); },
+    cancel() { canceled = true; },
+  })));
+  const result = await f.service.downloadUpdate();
+  assert.equal(result.stage, 'error');
+  assert.ok(canceled);
+  assert.deepEqual(fs.readdirSync(f.directory), []);
+  assert.ok(!f.requests.includes(official));
+  f.routes.set(direct, () => new Response(bytes));
+  assert.equal((await f.service.downloadUpdate()).stage, 'downloaded');
+});
+
+test('stalled installer requests time out and free the slot for retry', async t => {
+  const f = fixture(t);
+  await f.service.checkForUpdates();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  f.routes.set(direct, init => new Promise((_, reject) => {
+    init.signal!.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+  }));
+  const transfer = f.service.downloadUpdate();
+  t.mock.timers.tick(120_000);
+  assert.equal((await transfer).stage, 'error');
+  assert.deepEqual(fs.readdirSync(f.directory), []);
+  t.mock.timers.reset();
+  f.routes.set(direct, () => new Response(bytes));
+  assert.equal((await f.service.downloadUpdate()).stage, 'downloaded');
+});
+
 test('cancel during streaming closes the partial file, never installs, then retries', async t => {
   const f = fixture(t);
   await f.service.checkForUpdates();

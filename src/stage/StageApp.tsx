@@ -132,6 +132,7 @@ export default function StageApp() {
   const bubblesRef = useRef<ActiveBubble[]>([]);
   const invitationsRef = useRef<StageInvitations | null>(null);
   const bubbleDomRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const bubbleTimers = useRef(new Map<string, number>());
   const bubbleCooldownRef = useRef<Map<string, number>>(new Map());
   const prevPetStateRef = useRef<Map<string, PetBehaviorState>>(new Map());
   const cornerRef = useRef(new Map<string, { x: number; y: number }>());
@@ -146,6 +147,12 @@ export default function StageApp() {
 
   // IPC events can arrive in the same turn, before React renders.
   const replaceBubbles = (next: ActiveBubble[]) => {
+    for (const [id, timer] of bubbleTimers.current) {
+      if (!next.some(b => b.id === id)) {
+        window.clearTimeout(timer);
+        bubbleTimers.current.delete(id);
+      }
+    }
     bubblesRef.current = next;
     setBubbles(next);
   };
@@ -197,7 +204,7 @@ export default function StageApp() {
 
     replaceBubbles([...bubblesRef.current.filter(b => b.petId !== petId),
       { id, petId, text: cleanText, tone, expiresAt: now + durationMs }]);
-    window.setTimeout(() => dismissBubble(id), durationMs);
+    bubbleTimers.current.set(id, window.setTimeout(() => dismissBubble(id), durationMs));
   };
 
   const triggerStageBubble = (payload: StageBubblePayload) => {
@@ -493,7 +500,7 @@ export default function StageApp() {
     }
     replaceBubbles(bubblesRef.current.filter(b => activeIds.has(b.petId) &&
       (b.tone === 'reminder' || (!nextState.focus && !nextState.settings.lockedClickThrough && nextState.settings.bubblesEnabled !== false))));
-    rendererRef.current.pruneCache(activeIds);
+    rendererRef.current.pruneCache(activePets);
 
     const saved = new Map(nextState.stagePositions?.map(p => [p.id, p]));
     const fresh: PetEntity[] = [];
@@ -552,7 +559,7 @@ export default function StageApp() {
       syncEntities(initial, true);
       if (initial.initialBubble) triggerStageBubble(initial.initialBubble);
       ready = true;
-      queued.forEach(run => run());
+      queued.splice(0).forEach(run => run());
     });
 
     const offState = window.anypet.onStateChanged((next) => {
@@ -606,6 +613,9 @@ export default function StageApp() {
       offSummon();
       offDraw();
       rendererRef.current.onSizeChanged = undefined;
+      rendererRef.current.pruneCache([]);
+      for (const timer of bubbleTimers.current.values()) window.clearTimeout(timer);
+      bubbleTimers.current.clear();
       offBubble();
       offWithdraw();
       offReplay();

@@ -58,11 +58,29 @@ export class JellyRenderer {
   public workspace?: Size;
   public onSizeChanged?: () => void;
 
-  public pruneCache(activeIds: Set<string>): void {
-    for (const id of this.cache.keys()) {
-      if (!activeIds.has(id)) {
-        this.cache.delete(id);
+  public pruneCache(active: readonly PetProfile[]): void {
+    const profiles = new Map(active.map(pet => [pet.id, pet]));
+    const retired = new Set<CachedSprite>();
+    const retained = new Set<CachedSprite>();
+    for (const [id, poses] of this.cache) {
+      const pet = profiles.get(id);
+      for (const [key, sprite] of poses) {
+        const source = key === 'default' ? pet?.poses?.idle || pet?.imageDataUrl
+          : key === 'main' ? pet?.imageDataUrl : pet?.poses?.[key as PetPoseKey];
+        if (source === sprite.source && pet?.outlineEnabled === sprite.outline) {
+          retained.add(sprite);
+        } else {
+          poses.delete(key);
+          retired.add(sprite);
+        }
       }
+      if (!poses.size) this.cache.delete(id);
+    }
+    // A clone can still be displaying a sprite retired by its main pet.
+    for (const sprite of retired) {
+      if (retained.has(sprite)) continue;
+      sprite.canvas.width = sprite.canvas.height = 0;
+      sprite.alphaData = new Uint8Array(0);
     }
   }
 

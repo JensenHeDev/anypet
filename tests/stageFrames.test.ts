@@ -88,6 +88,32 @@ test('idle and busy limits still accumulate skipped time and cap short stalls', 
   assert.equal(loop.step(573, true), 0.08);
 });
 
+test('changing poses drops unused backing stores but preserves the sprites still used by a clone', () => {
+  const renderer = new JellyRenderer();
+  const main = createStarterPets(1)[0];
+  const clone = { ...main, id: 'clone', clonedFrom: main.id, poses: { walk: 'walk' } };
+  const sprite = (source: string) => ({
+    source, outline: main.outlineEnabled, canvas: { width: 64, height: 64 }, alphaData: new Uint8Array(512),
+  });
+  const walk = sprite('walk'), sleep = sprite('sleep'), idle = sprite(main.imageDataUrl);
+  const cache = new Map([
+    [main.id, new Map([['default', idle], ['walk', walk], ['sleep', sleep]])],
+    [clone.id, new Map([['default', idle], ['walk', walk]])],
+  ]);
+  Object.assign(renderer, { cache });
+  renderer.pruneCache([{ ...main, poses: undefined }, clone]);
+  assert.deepEqual([...cache.get(main.id)!.keys()], ['default']);
+  assert.equal(sleep.canvas.width, 0);
+  assert.equal(sleep.alphaData.length, 0);
+  assert.equal(walk.canvas.width, 64);
+  renderer.pruneCache([{ ...main, poses: undefined }]);
+  assert.equal(walk.canvas.width, 0);
+  assert.equal(idle.canvas.width, 64);
+  renderer.pruneCache([]);
+  assert.equal(cache.size, 0);
+  assert.equal(idle.canvas.height, 0);
+});
+
 test('a single shared flip preserves each jelly strip’s screen-space bend in both directions', () => {
   const pet = createStarterPets(1)[0];
   const pose = new PetEntity(pet, 900, 500, 450).toPose(1);

@@ -83,6 +83,7 @@ export function registerWindowIpc(
     discardPack();
     clearTimeout(timer);
     playing = undefined;
+    pending?.finish('expired');
     startup = undefined;
     schedule.pause();
   }
@@ -95,13 +96,19 @@ export function registerWindowIpc(
     if (store.recovering) return pauseSchedule();
     const state = store.loadState();
     const now = clock();
-    const { delay, bubble } = schedule.check(state, now, endEarly);
+    const { delay, bubble } = schedule.check(state, now, endEarly, screenLocked);
     if (delay !== undefined) timer = setTimeout(refreshSchedule, delay);
     const current = schedule.timer;
     const changed = publishedTimer?.endsAt !== current?.endsAt ||
       publishedTimer?.pomodoro?.phase !== current?.pomodoro?.phase ||
       publishedTimer?.pomodoro?.round !== current?.pomodoro?.round;
     if (changed) {
+      // A new work phase can start autonomously during a break-time interaction.
+      if (schedule.focus) {
+        pending?.finish('focusing');
+        playing = undefined;
+        store.invitations.cancel();
+      }
       publishedTimer = current;
       revision++;
       const { studioWin } = host();
@@ -193,6 +200,7 @@ export function registerWindowIpc(
     const pet = pets.find(p => p.id === id && !p.clonedFrom);
     if (!pet?.active) return 'stowed';
     if (!pet.imageDataUrl) return 'missing';
+    if (screenLocked) return 'locked';
     if (schedule.focus) return 'focusing';
     if (settings.lockedClickThrough) return 'locked';
     if (pending) return 'busy';
@@ -212,7 +220,7 @@ export function registerWindowIpc(
         take() {
           const current = host();
           if (current.store !== store || current.studioWin !== studioWin || studioWin.isDestroyed() ||
-              current.stageWin !== stageWin || store.recovering || performance.now() >= deadline ||
+              current.stageWin !== stageWin || store.recovering || screenLocked || schedule.focus || performance.now() >= deadline ||
               replayExpired(request, Date.now())) return null;
           const state = store.loadState();
           if (!state.pets.includes(pet) || !pet.active || !pet.imageDataUrl || state.settings.lockedClickThrough ||
@@ -259,8 +267,6 @@ export function registerWindowIpc(
     const { store } = studio(event);
     if (store.recovering || screenLocked || !store.loadState().pets.some(p => p.active && p.imageDataUrl) ||
         !schedule.startPomodoro(plan, clock())) return false;
-    pending?.finish('focusing');
-    store.invitations.cancel();
     refreshSchedule();
     return true;
   });
@@ -270,18 +276,16 @@ export function registerWindowIpc(
     const { settings, pets } = store.loadState();
     if (screenLocked || settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl) ||
         !schedule.start(minutes, muted, clock())) return false;
-    pending?.finish('focusing');
-    store.invitations.cancel();
     refreshSchedule();
     return true;
   });
   ipcMain.handle('stage:positions', (event, positions: unknown) => {
     const store = stage(event);
-    return !store.recovering && !schedule.focus && !!host().layout?.remember(store.loadState().pets, positions);
+    return !screenLocked && !store.recovering && !schedule.focus && !!host().layout?.remember(store.loadState().pets, positions);
   });
   ipcMain.handle('stage:set-area', (event, area: unknown) => {
     const store = stage(event);
-    if (store.recovering || schedule.focus) return false;
+    if (screenLocked || store.recovering || schedule.focus) return false;
     const { pets, settings } = store.loadState();
     const { layout, stageWin, areaChanged } = host();
     if (settings.lockedClickThrough || !pets.some(p => p.active && p.imageDataUrl) ||
@@ -293,7 +297,7 @@ export function registerWindowIpc(
   ipcMain.handle('stage:invitation', (event, idleIds: unknown) => {
     const { sender } = event;
     const store = stage(event);
-    if (schedule.focus) return null;
+    if (screenLocked || schedule.focus) return null;
     return store.invitations.request(idleIds, () => {
       if (!sender.isDestroyed() && sender === host().stageWin?.webContents) sender.send('stage:withdraw-invitation');
     });
@@ -313,21 +317,21 @@ export function registerWindowIpc(
 
   ipcMain.handle('stage:reaction', (event, id: string, reaction: StageReaction) => {
     const store = stage(event);
-    if (store.recovering || schedule.focus) return null;
+    if (screenLocked || store.recovering || schedule.focus) return null;
     return publishProgress(store, id, store.recordReaction(id, reaction));
   });
   ipcMain.handle('stage:partners', (event, id: string) => {
     const store = stage(event);
-    if (schedule.focus) return null;
+    if (screenLocked || schedule.focus) return null;
     try { return store.partnerCounts(id); } catch { return null; }
   });
   ipcMain.handle('stage:begin-catch', (event, id: string, partnerId: string) => {
     const store = stage(event);
-    if (store.recovering || schedule.focus || id === partnerId) return null;
+    if (screenLocked || store.recovering || schedule.focus || id === partnerId) return null;
     const { pets, settings } = store.loadState();
     const participants = [id, partnerId].map(key => pets.find(p => p.id === key));
     const valid = () => {
-      if (store !== host().store || store.recovering || schedule.focus) return false;
+      if (store !== host().store || screenLocked || store.recovering || schedule.focus) return false;
       const state = store.loadState();
       return !state.settings.lockedClickThrough && state.settings.movementMode === settings.movementMode &&
         participants.every(before => before && state.pets.some(p => p.id === before.id &&
@@ -493,6 +497,7 @@ export function registerWindowIpc(
     },
     pauseSchedule,
     requireStudio: studio,
+    requireStage: stage,
     discardPack,
     releaseStudio() {
       discardPack();

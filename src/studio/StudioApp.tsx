@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
@@ -6,6 +7,7 @@ import {
   Download,
   Edit3,
   Eye,
+  Globe2,
   HelpCircle,
   Inbox,
   LocateFixed,
@@ -38,14 +40,17 @@ import CutoutEditor from './CutoutEditor';
 import GuideModal from './GuideModal';
 import RemindersModal from './RemindersModal';
 import UpdateModal from './UpdateModal';
+import SettingsModal from './SettingsModal';
 
 type TabKey = 'workshop' | 'wardrobe';
 
 export default function StudioApp() {
+  const { t, setLanguage } = useI18n();
   const [tab, setTab] = useState<TabKey>('workshop');
   const [state, setState] = useState<StudioState>({
     pets: [],
     settings: {
+      language: 'zh-CN',
       lockedClickThrough: false,
       soundEnabled: true,
       groundOffset: 0,
@@ -98,7 +103,7 @@ export default function StudioApp() {
     if (request !== editRequest.current) return;
     if (!pet) {
       setTab('wardrobe');
-      showWardrobeToast('找不到宠物或主图，请检查衣柜。', true);
+      showWardrobeToast(t('找不到宠物或主图，请检查衣柜。'), true);
       return;
     }
     setEditorSession(n => n + 1);
@@ -114,6 +119,7 @@ export default function StudioApp() {
       ([initial, initialUpdate]) => {
         if (!mounted) return;
         initial = receivedState ?? initial;
+        setLanguage(initial.settings.language ?? 'zh-CN');
         setState(initial);
         if (!receivedUpdate) setUpdateState(initialUpdate);
         setInitialized(true);
@@ -149,7 +155,10 @@ export default function StudioApp() {
 
     const offState = window.anypet.onStudioStateChanged((next) => {
       receivedState = next;
-      if (mounted) setState(next);
+      if (mounted) {
+        setLanguage(next.settings.language ?? 'zh-CN');
+        setState(next);
+      }
     });
 
     const offProgress = window.anypet.onProgress((id, progress) => {
@@ -215,10 +224,10 @@ export default function StudioApp() {
     setManaging(true);
     try {
       const count = await window.anypet.managePets(ids, action);
-      if (!count) return showWardrobeToast('桌宠状态已变，请重新选择。', true);
+      if (!count) return showWardrobeToast(t('桌宠状态已变，请重新选择。'), true);
       setSelection(null);
-      showWardrobeToast(`已${action === 'deploy' ? '投放' : '收回'} ${count} 只`);
-    } catch { showWardrobeToast('本次操作未完成，请检查本机存档。', true); }
+      showWardrobeToast(t("已{0} {1} 只", action === 'deploy' ? t('投放') : t('收回'), count));
+    } catch { showWardrobeToast(t('本次操作未完成，请检查本机存档。'), true); }
     finally { setManaging(false); }
   };
   const enabledReminderCount = (state.settings.reminders ?? []).filter((r) => r.enabled).length;
@@ -236,9 +245,9 @@ export default function StudioApp() {
     try {
       const result = await window.anypet.previewPetPack();
       if (result.ok) setPreview(result.preview);
-      else if (!result.canceled) showWardrobeToast(result.error || '无法预览分享包。', true);
+      else if (!result.canceled) showWardrobeToast(result.error ? t(result.error) : t('无法预览分享包。'), true);
     } catch {
-      showWardrobeToast('无法预览分享包，请重新选择。', true);
+      showWardrobeToast(t('无法预览分享包，请重新选择。'), true);
     } finally { setReadingPack(false); }
   };
 
@@ -249,9 +258,9 @@ export default function StudioApp() {
       await window.anypet.patchPet(pet.id, {
         imageDataUrl, width: img.naturalWidth, height: img.naturalHeight,
       });
-      showWardrobeToast('已补好主图，保留原照和档案');
+      showWardrobeToast(t('已补好主图，保留原照和档案'));
     } catch {
-      showWardrobeToast('补图失败，请检查 PNG 或 JPEG 图片和磁盘空间', true);
+      showWardrobeToast(t('补图失败，请检查 PNG 或 JPEG 图片和磁盘空间'), true);
     }
   };
 
@@ -291,10 +300,10 @@ export default function StudioApp() {
           </div>
           <div>
             <div style={{ fontWeight: 800, fontSize: 17, letterSpacing: 0.3 }}>
-              万物桌宠 AnyPet
+              {t("万物桌宠 AnyPet")}
             </div>
             <div style={{ fontSize: 12, color: '#94a3b8' }}>
-              桌面正在活跃：{activeCount} 只 · 双击连跳 / 长按抱抱 / 右键陪它玩
+              {t("桌面正在活跃：")}{activeCount} {t("只 · 双击连跳 / 长按抱抱 / 右键陪它玩")}
             </div>
           </div>
         </div>
@@ -302,7 +311,7 @@ export default function StudioApp() {
         {/* Navigation & Quick Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <button
-            onClick={() => setTab('workshop')}
+            data-tab="workshop" onClick={() => setTab('workshop')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -318,11 +327,11 @@ export default function StudioApp() {
             }}
           >
             <Sparkles size={14} />
-            造物工坊
+            {t("造物工坊")}
           </button>
 
           <button
-            onClick={() => setTab('wardrobe')}
+            data-tab="wardrobe" onClick={() => setTab('wardrobe')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -337,13 +346,13 @@ export default function StudioApp() {
               cursor: 'pointer',
             }}
           >
-            🐾 衣柜 ({mainPets.length})
+            {t("🐾 衣柜 (")}{mainPets.length})
           </button>
 
           <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.12)', margin: '0 2px' }} />
 
           <button
-            title="把所有桌宠召唤回屏幕中央"
+            title={t("把所有桌宠召唤回屏幕中央")}
             disabled={activeCount === 0}
             onClick={() => void window.anypet.summonAllToCenter()}
             style={{
@@ -353,21 +362,21 @@ export default function StudioApp() {
             }}
           >
             <LocateFixed size={14} />
-            归位
+            {t("归位")}
           </button>
 
           {activeCount > 0 ? (
             <button
-              title="一键收纳桌面上所有宠物（全局老板键 Ctrl+Alt+H）"
+              title={t("一键收纳桌面上所有宠物（全局老板键 Ctrl+Alt+H）")}
               onClick={() => void window.anypet.stowAllPets()}
               style={iconBtnStyle}
             >
               <Inbox size={14} />
-              一键收纳
+              {t("一键收纳")}
             </button>
           ) : (
             <button
-              title="一键恢复上次收纳的桌面宠物（全局老板键 Ctrl+Alt+H）"
+              title={t("一键恢复上次收纳的桌面宠物（全局老板键 Ctrl+Alt+H）")}
               disabled={mainPets.length === 0}
               onClick={() => void window.anypet.restoreStowedPets()}
               style={{
@@ -381,12 +390,12 @@ export default function StudioApp() {
               }}
             >
               <RotateCcw size={14} />
-              恢复桌宠{stowedValidCount > 0 ? ` (${stowedValidCount})` : ''}
+              {t("恢复桌宠")}{stowedValidCount > 0 ? ` (${stowedValidCount})` : ''}
             </button>
           )}
 
           <button
-            title="在活动区域内自由漫游或沿下边缘行走。右键桌宠或打开托盘菜单可设置活动区域。"
+            title={t("在活动区域内自由漫游或沿下边缘行走。右键桌宠或打开托盘菜单可设置活动区域。")}
             onClick={() =>
               void window.anypet.updateSettings({
                 movementMode:
@@ -404,11 +413,11 @@ export default function StudioApp() {
             }}
           >
             <Compass size={14} />
-            {(state.settings.movementMode ?? 'roam') === 'roam' ? '漫游' : '贴地'}
+            {(state.settings.movementMode ?? 'roam') === 'roam' ? t('漫游') : t('贴地')}
           </button>
 
           <button
-            title="专注防误触模式：桌宠半透明且完全穿透鼠标"
+            title={t("专注防误触模式：桌宠半透明且完全穿透鼠标")}
             onClick={() =>
               void window.anypet.updateSettings({
                 lockedClickThrough: !state.settings.lockedClickThrough,
@@ -423,12 +432,12 @@ export default function StudioApp() {
             }}
           >
             {state.settings.lockedClickThrough ? <Lock size={14} /> : <Unlock size={14} />}
-            {state.settings.lockedClickThrough ? '防误触' : '可互动'}
+            {state.settings.lockedClickThrough ? t('防误触') : t('可互动')}
           </button>
 
           <button
-            title="番茄钟、桌宠气泡与自定义提醒"
-            onClick={() => setActiveModal('reminders')}
+            title={t("番茄钟、桌宠气泡与自定义提醒")}
+            data-action="reminders" onClick={() => setActiveModal('reminders')}
             style={{
               ...iconBtnStyle,
               borderColor:
@@ -439,11 +448,11 @@ export default function StudioApp() {
             }}
           >
             <Bell size={14} />
-            提醒{enabledReminderCount > 0 ? ` (${enabledReminderCount})` : ''}
+            {t("提醒")}{enabledReminderCount > 0 ? ` (${enabledReminderCount})` : ''}
           </button>
 
           <button
-            title="切换互动音效"
+            title={t("切换互动音效")}
             onClick={() =>
               void window.anypet.updateSettings({
                 soundEnabled: !state.settings.soundEnabled,
@@ -455,18 +464,26 @@ export default function StudioApp() {
           </button>
 
           <button
-            title="使用指南与快捷操作"
-            onClick={() => setActiveModal('guide')}
+            title={t("使用指南与快捷操作")}
+            data-action="guide" onClick={() => setActiveModal('guide')}
             style={iconBtnStyle}
           >
             <HelpCircle size={14} />
           </button>
 
           <button
+            data-action="settings" aria-label={t('设置')} title={t('设置')}
+            onClick={() => setActiveModal('settings')}
+            style={iconBtnStyle}
+          >
+            <Globe2 size={14} />
+          </button>
+
+          <button
             title={
-              hasNewUpdate
-                ? `发现新版本 v${updateState.latestVersion}，点击立即更新`
-                : `当前版本 v${updateState.currentVersion}，点击检查 GitHub 更新`
+              hasNewUpdate && updateState.latestVersion
+                ? t("发现新版本 v{0}，点击立即更新", updateState.latestVersion)
+                : t("当前版本 v{0}，点击检查 GitHub 更新", updateState.currentVersion)
             }
             onClick={() => setActiveModal('update')}
             style={{
@@ -542,8 +559,8 @@ export default function StudioApp() {
               }}
             >
               <div style={{ fontSize: 12.5, color: '#cbd5e1' }}>
-                共 <strong>{mainPets.length}</strong> 只宠物 · 桌面活跃{' '}
-                <strong style={{ color: '#ffb18c' }}>{activeCount}</strong> 只
+                {t("共")} <strong>{mainPets.length}</strong> {t("只宠物 · 桌面活跃")}{' '}
+                <strong style={{ color: '#ffb18c' }}>{activeCount}</strong> {t("只")}
                 {wardrobeToast && (
                   <span
                     role={wardrobeToast.isError ? 'alert' : 'status'}
@@ -566,11 +583,11 @@ export default function StudioApp() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {!selection && mainPets.length > 0 &&
                   <button type="button" onClick={() => setSelection([])}
-                    style={{ ...cardSubBtnStyle, flex: 'none', padding: '7px 11px' }}>批量管理</button>}
+                    style={{ ...cardSubBtnStyle, flex: 'none', padding: '7px 11px' }}>{t("批量管理")}</button>}
                 <button type="button" onClick={() => setRecovery(true)}
                   style={{ ...cardSubBtnStyle, flex: 'none', padding: '7px 11px' }}>
-                  <RotateCcw size={14} />{state.progressUnavailable ? '成长记录异常 · ' : ''}
-                  {state.memoryUnavailable ? '记忆异常 · ' : ''}本机快照与恢复
+                  <RotateCcw size={14} />{state.progressUnavailable ? t('成长记录异常 · ') : ''}
+                  {state.memoryUnavailable ? t('记忆异常 · ') : ''}{t("本机快照与恢复")}
                 </button>
                 <button
                   type="button"
@@ -591,23 +608,23 @@ export default function StudioApp() {
                   }}
                 >
                   <Upload size={13} />
-                  {readingPack ? '正在读取分享包…' : '导入宠物包 (.anypet)'}
+                  {readingPack ? t('正在读取分享包…') : t('导入宠物包 (.anypet)')}
                 </button>
               </div>
             </div>
 
-            {selection && <div className="selection-bar" role="group" aria-label="批量管理">
+            {selection && <div className="selection-bar" role="group" aria-label={t("批量管理")}>
               <label><input type="checkbox" disabled={managing}
                 checked={!!selected.length && selected.length === mainPets.length}
                 onChange={e => setSelection(e.target.checked ? mainPets.map(p => p.id) : [])} />
-                全选 · 已选 {selected.length} 只主宠</label>
+                {t("全选 · 已选")} {selected.length} {t("只主宠")}</label>
               <button type="button" className="primary" disabled={managing || !selected.some(p => !p.active) ||
-                selected.some(p => !p.thumbnail)} onClick={() => void manage('deploy')}>批量投放</button>
+                selected.some(p => !p.thumbnail)} onClick={() => void manage('deploy')}>{t("批量投放")}</button>
               <button type="button" disabled={managing || !selected.some(p => p.active || clonesByMainId.has(p.id))}
-                onClick={() => void manage('stow')}>收回主宠和分身</button>
+                onClick={() => void manage('stow')}>{t("收回主宠和分身")}</button>
               <button type="button" disabled={managing || !selected.some(p => clonesByMainId.has(p.id))}
-                onClick={() => void manage('recall')}>只收回分身</button>
-              <button type="button" disabled={managing} onClick={() => setSelection(null)}>取消</button>
+                onClick={() => void manage('recall')}>{t("只收回分身")}</button>
+              <button type="button" disabled={managing} onClick={() => setSelection(null)}>{t("取消")}</button>
             </div>}
             <div
               style={{
@@ -641,7 +658,7 @@ export default function StudioApp() {
                 {selection && <label className="pet-choice">
                   <input type="checkbox" disabled={managing} checked={selection.includes(pet.id)}
                     onChange={e => setSelection(e.target.checked ? [...selection, pet.id] : selection.filter(id => id !== pet.id))} />
-                  选择{pet.name}
+                  {t('选择{0}', pet.name)}
                 </label>}
                 <div
                   style={{
@@ -660,8 +677,8 @@ export default function StudioApp() {
                     alt={pet.name}
                     style={{ maxWidth: '82%', maxHeight: '86%', objectFit: 'contain' }}
                   /> : <label style={{ textAlign: 'center', color: '#ffd3bd', fontSize: 13 }}>
-                    主图缺失或损坏，档案已保留
-                    <input type="file" aria-label={'为' + pet.name + '补主图'} accept="image/png,image/jpeg"
+                    {t("主图缺失或损坏，档案已保留")}
+                    <input type="file" aria-label={t('为{0}补主图', pet.name)} accept="image/png,image/jpeg"
                       style={{ display: 'block', maxWidth: 190, margin: '10px auto 0' }}
                       onChange={e => {
                         const file = e.target.files?.[0];
@@ -684,7 +701,7 @@ export default function StudioApp() {
                           fontWeight: 600,
                         }}
                       >
-                        🎬 {pet.poseCount}姿态
+                        🎬 {t('{0}姿态', pet.poseCount)}
                       </span>
                     )}
                     {pet.eyesEnabled && (
@@ -700,14 +717,14 @@ export default function StudioApp() {
                           gap: 4,
                         }}
                       >
-                        <Eye size={11} /> 已点睛
+                        <Eye size={11} /> {t("已点睛")}
                       </span>
                     )}
                   </div>
                   {clones.length > 0 && (
                     <button
                       type="button"
-                      title="收回该宠物的所有桌面分身"
+                      title={t("收回该宠物的所有桌面分身")}
                       disabled={managing}
                       onClick={() => void manage('recall', [pet.id])}
                       style={{
@@ -724,26 +741,26 @@ export default function StudioApp() {
                         fontWeight: 600,
                       }}
                     >
-                      分身 ×{clones.length} · 收回
+                      {t("分身 ×")}{clones.length} {t("· 收回")}
                     </button>
                   )}
                 </div>
 
                 {pet.missingImages && <div role="status" style={{ color: '#ffd3bd', fontSize: 13 }}>
-                  {pet.missingImages.includes('main') && '请补主图后再投放。'}
-                  {pet.missingImages.some(k => k !== 'main' && k !== 'original') && '缺失姿态将使用主图。'}
-                  {pet.missingImages.includes('original') && '原照不可用，请检查本机快照。'}
+                  {pet.missingImages.includes('main') && t('请补主图后再投放。')}
+                  {pet.missingImages.some(k => k !== 'main' && k !== 'original') && t('缺失姿态将使用主图。')}
+                  {pet.missingImages.includes('original') && t('原照不可用，请检查本机快照。')}
                 </div>}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14, color: '#f8fafc' }}>{pet.name}</div>
                     <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                      体型 {Math.round(pet.scale * 100)}% ·{' '}
+                      {t("体型")} {Math.round(pet.scale * 100)}% ·{' '}
                       {pet.liveliness === 'calm'
-                        ? '安静'
+                        ? t('安静')
                         : pet.liveliness === 'normal'
-                        ? '正常'
-                        : '活泼'}
+                        ? t('正常')
+                        : t('活泼')}
                     </div>
                   </div>
                   <button
@@ -760,14 +777,14 @@ export default function StudioApp() {
                       cursor: 'pointer',
                     }}
                   >
-                    {!pet.thumbnail ? '待补图' : pet.active ? '在桌面 ✓' : '放上桌面'}
+                    {!pet.thumbnail ? t('待补图') : pet.active ? t('在桌面 ✓') : t('放上桌面')}
                   </button>
                 </div>
 
                 <button onClick={() => setActiveModal(`profile:${pet.id}`)}
-                  title="查看性格、成长与共同回忆，设置记录和主动邀玩"
+                  title={t("查看性格、成长与共同回忆，设置记录和主动邀玩")}
                   style={{ ...cardSubBtnStyle, flex: 'none', justifyContent: 'space-between', padding: '8px 10px' }}>
-                  <span>性格与档案 · {traits[personality(pet)][0]}</span>
+                  <span>{t("性格与档案 ·")} {t(traits[personality(pet)][0])}</span>
                   <span style={{ color: '#ffb690' }}>Lv.{levelOf(pet.progress?.points ?? 0)}　›</span>
                 </button>
                 <div style={{ display: 'flex', gap: 5 }}>
@@ -776,30 +793,30 @@ export default function StudioApp() {
                     onClick={() => void openEditor(pet.id)}
                     style={cardSubBtnStyle}
                   >
-                    <Edit3 size={12} /> 编辑
+                    <Edit3 size={12} /> {t("编辑")}
                   </button>
                   <button
                     disabled={!pet.thumbnail}
                     onClick={() => void window.anypet.duplicatePet(pet.id)}
                     style={cardSubBtnStyle}
                   >
-                    <Copy size={12} /> 克隆
+                    <Copy size={12} /> {t("克隆")}
                   </button>
                   <button
                     disabled={!pet.thumbnail}
-                    title="导出为 .anypet 分享包发送给朋友"
+                    title={t("导出为 .anypet 分享包发送给朋友")}
                     onClick={() => setSharingId(pet.id)}
                     style={cardSubBtnStyle}
                   >
-                    <Share2 size={12} /> 导出
+                    <Share2 size={12} /> {t("导出")}
                   </button>
                   <button
                     disabled={state.memoryUnavailable}
-                    title={state.memoryUnavailable ? '请先在本机快照与恢复中处理记忆异常' : undefined}
+                    title={state.memoryUnavailable ? t('请先在本机快照与恢复中处理记忆异常') : undefined}
                     onClick={() => void window.anypet.deletePet(pet.id)}
                     style={{ ...cardSubBtnStyle, color: '#fca5a5' }}
                   >
-                    <Trash2 size={12} /> 删除
+                    <Trash2 size={12} /> {t("删除")}
                   </button>
                 </div>
               </div>
@@ -858,6 +875,9 @@ export default function StudioApp() {
           onOpenUpdate={() => setActiveModal('update')}
           onClose={() => setActiveModal(null)}
         />
+      )}
+      {activeModal === 'settings' && (
+        <SettingsModal settings={state.settings} onClose={() => setActiveModal(null)} />
       )}
     </div>
   );

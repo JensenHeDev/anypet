@@ -1,3 +1,4 @@
+import { DEFAULT_LANGUAGE, translateText, type AppLanguage, formatText } from '../shared/i18n';
 import { activities, levelOf, levels, moodOf, normalizeProgress, personality, record, withMood,
   type Activity, type Mood, type Progress, type StageReaction } from '../shared/companion';
 import type { PetProfile } from '../shared/types';
@@ -64,7 +65,7 @@ export class Companion {
     this.progress = normalizeProgress(profile.progress);
   }
 
-  public react(pet: PetEntity, event: LifeEvent, now = Date.now()) {
+  public react(pet: PetEntity, event: LifeEvent, now = Date.now(), language: AppLanguage = DEFAULT_LANGUAGE) {
     const trait = personality(pet.profile);
     const previous = moodOf(this.progress, now);
     const lastLevel = levelOf(this.progress.points);
@@ -113,20 +114,27 @@ export class Companion {
     }
     const newLevel = levelOf(this.progress.points);
     const custom = pet.profile.customLines;
+    let userLine = false;
     if (newLevel > lastLevel) {
-      text = '我们已经是「' + levels[newLevel - 1].name + '」啦！';
+      text = formatText(language, '我们已经是「{0}」啦！', translateText(levels[newLevel - 1].name, language));
       urgent = true;
     } else if (!urgent && custom?.length && ['poke', 'hug', 'pet', 'idle', 'hello'].includes(event)) {
       // Alternate custom lines with contextual replies.
       const index = this.nextCustom++;
-      if (index % 2 === 0) text = custom[(index / 2) % custom.length];
+      if (index % 2 === 0) {
+        userLine = true;
+        text = custom[(index / 2) % custom.length];
+      }
     }
     this.progress = withMood(this.progress, mood, now);
     const candidates = lines[event].filter(s => s !== this.lastLine);
-    if (!text || text === this.lastLine) text = candidates[Math.floor(Math.random() * candidates.length)];
+    if (!text || text === this.lastLine) {
+      userLine = false;
+      text = candidates[Math.floor(Math.random() * candidates.length)];
+    }
     this.lastLine = text;
     this.nextAct = 14 + Math.random() * 18;
-    return { text, urgent: urgent || ['hug', 'ball', 'food', 'box'].includes(event), mood, completion };
+    return { text: userLine ? text : translateText(text, language), urgent: urgent || ['hug', 'ball', 'food', 'box'].includes(event), mood, completion };
   }
 
   public observe(pet: PetEntity, x: number, y: number, now: number): boolean {

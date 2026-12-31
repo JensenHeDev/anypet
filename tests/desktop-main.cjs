@@ -16,7 +16,7 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   });
   const app = Object.assign(new EventEmitter(), {
     setAppUserModelId() {}, commandLine: { appendSwitch() {} }, requestSingleInstanceLock: () => true,
-    getPath: () => profile, getVersion: () => require(path.join(root, 'package.json')).version,
+    getLocale: () => 'en-GB', getPath: () => profile, getVersion: () => require(path.join(root, 'package.json')).version,
     setLoginItemSettings() {}, whenReady: async () => {},
     quit() { this.emit('before-quit'); this.emit('will-quit'); },
   });
@@ -70,7 +70,7 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     powerMonitor,
     Notification: class extends EventEmitter {
       static isSupported() { return true; }
-      constructor({ body }) { super(); this.body = body; }
+      constructor({ title, body }) { super(); this.title = title; this.body = body; }
       show() { notifications.push(this); }
     },
     app, ipcMain, BrowserWindow: Window,
@@ -106,6 +106,16 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   const visible = () => stage.sent.findLast(([channel]) => channel === 'state:changed')[1].pets;
   const initial = actions.get('state:get')(event).pets;
   assert.ok(initial.length);
+  const workshop = { sender: studio.webContents, senderFrame: studio.webContents.mainFrame };
+  await t.test('an English first run localizes both startup URLs and only names new pets once', () => {
+    for (const win of [stage, studio]) assert.equal(new URL(win.url).searchParams.get('lang'), 'en-US');
+    assert.equal(actions.get('studio:state')(workshop).settings.language, 'en-US');
+    const names = ['Tangerine', 'Travel mug'];
+    assert.deepEqual(initial.map(pet => pet.name), names);
+    assert.ok(item('Open AnyPet Studio'));
+    actions.get('settings:update')(workshop, { language: 'zh-CN' });
+    assert.deepEqual(actions.get('state:get')(event).pets.map(pet => pet.name), names);
+  });
   await t.test('only the current studio main frame can preview, cancel and confirm a pack', async () => {
     for (const sender of [event, { sender: studio.webContents, senderFrame: {} }]) {
       await assert.rejects(actions.get('pet:preview-pack')(sender), /仅限工坊/);
@@ -302,7 +312,6 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   actions.get('pet:restore-stowed')({ sender: studio.webContents, senderFrame: studio.webContents.mainFrame });
   assert.deepEqual(stage.mouse, forwarding);
 
-  const workshop = { sender: studio.webContents, senderFrame: studio.webContents.mainFrame };
   const id = initial[0].id;
   await t.test('only trusted main frames can change persistent settings, pets and updates', async () => {
     for (const win of [studio, stage]) {
@@ -412,6 +421,18 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
   const read = () => actions.get('state:get')(event);
   const start = (minutes, muted = false) => actions.get('stage:start-focus')(event, minutes, muted);
   const settings = patch => actions.get('settings:update')(workshop, patch);
+  await t.test('switching language refreshes both feeds and the entire tray', () => {
+    settings({ language: 'en-US' });
+    assert.equal(read().settings.language, 'en-US');
+    assert.equal(actions.get('studio:state')(workshop).settings.language, 'en-US');
+    assert.ok(item('Open AnyPet Studio'));
+    assert.ok(item('Play area'));
+    assert.ok(item('Quit AnyPet'));
+    assert.doesNotMatch(JSON.stringify(menu), /[\u3400-\u9fff]/);
+    settings({ language: 'zh-CN' });
+    assert.equal(read().settings.language, 'zh-CN');
+    assert.ok(item('打开造物工坊'));
+  });
   const bodies = () => notifications.map(n => n.body);
   const wake = minutes => {
     wall += minutes * 60_000;
@@ -696,6 +717,21 @@ test('single-stage display selection, unplug, recall, boss key, mouse forwarding
     assert.equal(await replay, 'focusing');
     const current = actions.get('studio:timer')(workshop);
     assert.ok(actions.get('studio:stop-timer')(workshop, current.revision));
+  });
+  await t.test('English notification titles keep user reminders verbatim and localize focus alerts', () => {
+    const first = notifications.length;
+    settings({ language: 'en-US', reminders: [
+      { id: 'literal', enabled: true, kind: 'interval', intervalMinutes: 1, message: '衣柜' },
+    ] });
+    wake(1);
+    assert.equal(notifications[first].title, 'AnyPet reminder');
+    assert.deepEqual(bodies().slice(first), ['衣柜']);
+    assert.equal(stage.sent.at(-1)[1].text, '衣柜');
+    settings({ reminders: [] });
+    assert.equal(start(1), true);
+    wake(1);
+    assert.deepEqual(bodies().slice(first), ['衣柜', 'Focus complete. Stretch a little!']);
+    settings({ language: 'zh-CN' });
   });
   await t.test('closed studio uses one notification and opens the update center only on click', async () => {
     const first = notifications.length;

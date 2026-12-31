@@ -38,6 +38,7 @@ function fixtureModel() {
 async function run() {
   const store = new PetStore({ appData: tmp, userData: tmp, version });
   store.loadState();
+  store.updateSettings({ language: 'zh-CN' });
   store.updateSettings({ lastSeenVersion: '1.4.0' });
   const settings = { provider: 'volcengine', baseUrl: 'https://example.invalid/test', model: 'fixture' };
   assert.equal(store.changeAi({ action: 'session', settings, replacement: 'virtual-workshop' }).ok, true);

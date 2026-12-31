@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { FolderOpen, Trash2 } from 'lucide-react';
 import type { DraftSummary } from '../shared/drafts';
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export default function DraftDialog({ hasImage, current, close, removed, resume }: Props) {
+  const { t, language } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<DraftSummary[]>([]);
@@ -33,8 +35,8 @@ export default function DraftDialog({ hasImage, current, close, removed, resume 
     window.anypet.listDrafts().then(result => {
       if (!mounted) return;
       if (result.ok) setItems(result.value);
-      else setError(result.error);
-    }).catch(() => setError('无法读取本地草稿，请重新打开草稿箱。'))
+      else setError(t(result.error));
+    }).catch(() => setError(t('无法读取本地草稿，请重新打开草稿箱。')))
       .finally(() => { if (mounted) setBusy(false); });
     return () => { mounted = false; el.close(); };
   }, []);
@@ -48,17 +50,17 @@ export default function DraftDialog({ hasImage, current, close, removed, resume 
     try {
       if (deleting) {
         const result = await window.anypet.deleteDraft(item);
-        if (!result.ok) { setError(result.error); return; }
+        if (!result.ok) { setError(t(result.error)); return; }
         removed(item);
         setItems(list => list.filter(d => d.id !== item.id));
-        setNotice('已删除草稿，释放 ' + draftSize(item.bytes) + '。');
+        setNotice(t('已删除草稿，释放 ') + draftSize(item.bytes) + t('。'));
       } else {
         const message = await resume(item);
         if (message) setError(message);
         else close();
       }
     } catch {
-      setError('操作未完成，请检查草稿图片和目录权限。当前编辑已保留。');
+      setError(t('操作未完成，请检查草稿图片和目录权限。当前编辑已保留。'));
     } finally {
       setBusy(false);
       setConfirm(undefined);
@@ -78,47 +80,47 @@ export default function DraftDialog({ hasImage, current, close, removed, resume 
       <header>
         <FolderOpen size={24} aria-hidden />
         <div>
-          <small>{items.length} 份 · 共占用 {draftSize(total)}</small>
-          <h2 id="draft-title">本地草稿箱</h2>
+          <small>{items.length} {t("份 · 共占用")} {draftSize(total)}</small>
+          <h2 id="draft-title">{t("本地草稿箱")}</h2>
         </div>
       </header>
       <section aria-busy={busy}>
         {confirm ? <>
-          <h3>{confirm.deleting ? '删除' : '打开'}「{confirm.item.name || '未命名草稿'}」？</h3>
+          <h3>{t(confirm.deleting ? '删除「{0}」？' : '打开「{0}」？', confirm.item.name || t('未命名草稿'))}</h3>
           <p>{confirm.deleting
-            ? '将永久删除这份草稿和其中的图片。当前画布、衣柜和其他草稿会保留。'
-            : '这会替换当前画布，尚未保存的编辑会丢失。衣柜中的宠物保持不变。'}</p>
+            ? t('将永久删除这份草稿和其中的图片。当前画布、衣柜和其他草稿会保留。')
+            : t('这会替换当前画布，尚未保存的编辑会丢失。衣柜中的宠物保持不变。')}</p>
         </> : <>
-          <p>草稿在本机单独保存，可能含有私人原照。投放、删除宠物或恢复衣柜快照后，草稿仍会保留。</p>
+          <p>{t("草稿在本机单独保存，可能含有私人原照。投放、删除宠物或恢复衣柜快照后，草稿仍会保留。")}</p>
           {items.map(item => (
             <div key={item.id} className="recovery-point">
               <div>
-                <h3>{item.name || '未命名草稿'}{current?.id === item.id && ' · 当前'}</h3>
-                <small>{new Date(item.savedAt).toLocaleString('zh-CN', { hour12: false })} · {draftSize(item.bytes)}</small>
-                <small>{item.issue === 'newer' ? '请使用更新版本打开' : item.issue ? '无法读取'
-                  : item.editing ? '来自衣柜' : '新宠物'}</small>
+                <h3>{item.name || t('未命名草稿')}{current?.id === item.id && t(' · 当前')}</h3>
+                <small>{new Date(item.savedAt).toLocaleString(language, { hour12: false })} · {draftSize(item.bytes)}</small>
+                <small>{item.issue === 'newer' ? t('请使用更新版本打开') : item.issue ? t('无法读取')
+                  : item.editing ? t('来自衣柜') : t('新宠物')}</small>
               </div>
               <button disabled={busy || !!item.issue} onClick={() => choose(item, false)}
-                aria-label={'继续编辑「' + (item.name || '未命名草稿') + '」'}>继续编辑</button>
+                aria-label={t('继续编辑「') + (item.name || t('未命名草稿')) + t('」')}>{t("继续编辑")}</button>
               <button className="error" disabled={busy || item.issue === 'newer'} onClick={() => choose(item, true)}
-                aria-label={'删除「' + (item.name || '未命名草稿') + '」'}>
-                <Trash2 size={15} aria-hidden />删除
+                aria-label={t('删除「') + (item.name || t('未命名草稿')) + t('」')}>
+                <Trash2 size={15} aria-hidden />{t("删除")}
               </button>
             </div>
           ))}
-          {!items.length && !busy && !error && <h3>还没有草稿。上传图片后，点「保存草稿」就能下次接着做。</h3>}
+          {!items.length && !busy && !error && <h3>{t("还没有草稿。上传图片后，点「保存草稿」就能下次接着做。")}</h3>}
         </>}
         {error && <p role="alert" className="error">{error}</p>}
-        <div role="status">{busy ? '处理中…' : notice}</div>
+        <div role="status">{busy ? t('处理中…') : notice}</div>
       </section>
       <footer>
         {confirm ? <>
-          <button ref={cancel} disabled={busy} onClick={() => setConfirm(undefined)}>取消</button>
+          <button ref={cancel} disabled={busy} onClick={() => setConfirm(undefined)}>{t("取消")}</button>
           <button className={confirm.deleting ? 'error' : 'primary'} disabled={busy}
             onClick={() => void run(confirm.item, confirm.deleting)}>
-            {confirm.deleting ? '确认删除' : '替换当前画布'}
+            {confirm.deleting ? t('确认删除') : t('替换当前画布')}
           </button>
-        </> : <button disabled={busy} onClick={close}>返回工坊</button>}
+        </> : <button disabled={busy} onClick={close}>{t("返回工坊")}</button>}
       </footer>
     </dialog>
   );

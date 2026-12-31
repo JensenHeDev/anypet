@@ -1,6 +1,15 @@
 # AnyPet 技术文档 · Technical documentation
 
-[中文指南](../README.md) · [English guide](../README.en.md) · [v1.8.1 下载和升级](./releases/v1.8.1.md) · [v1.8.0 验收范围](./releases/v1.8.0-validation.zh-CN.md) · [English technical overview](#architecture-and-storage)
+[中文指南](../README.md) · [English guide](../README.en.md) · [v1.8.1 下载和升级](./releases/v1.8.1.md) · [v1.8.0 验收范围](./releases/v1.8.0-validation.zh-CN.md) · [English technical documentation](./README.en.md)
+
+## 界面语言
+
+在工坊顶栏打开地球图标，进入**设置 → 语言**。当前源码版支持简体中文和英文。公开的 v1.8.1 安装包发布于此功能之前。
+
+- [PetStore](../electron/petStore.ts) 仅在首次创建存档时读取系统区域。英文区域采用 `en-US`，其余采用 `zh-CN`。旧索引缺少语言或值无效时使用中文。选择保存在 `state.json` 的 `settings.language` 中，恢复完整快照也会恢复对应的偏好。
+- [窗口状态](../electron/windowState.ts) 向工坊和舞台广播同一偏好。启动时主进程把语言传给窗口，恢复模式无需读取损坏的衣柜。托盘菜单和后续系统通知使用同一份[英文目录](../src/shared/i18n.ts)。
+- [渲染层](../src/i18n.tsx) 只处理产品文案。新增模板时用当前语言填入初始消息。宠物名、草稿名、台词、已保存的提醒和导入内容保持原文。修改语言不需要联网，也不会调用图像服务。
+- [语言测试](../tests/i18n.test.ts)、[存档测试](../tests/petStore.test.ts)和[桌面场景](../tests/desktop.cjs)覆盖参数保留、旧存档、窗口同步和重新打开存档。
 
 ## 升级到 v1.8.1
 
@@ -51,16 +60,10 @@ npm run dist
 npm run release:verify
 ```
 
+设置 `ANYPET_DOC_SHOTS=1` 会生成两种语言的档案与菜单截图。只需更新英文截图时改用 `en`。不设置该变量时，桌面测试不会改动文档截图。`docs:render` 使用对应语言的截图生成两张头图和两张海报，并检查文字宽度。
+
 [发布检查脚本](../scripts/release.mjs)核对版本、说明、归档和摘要。每次重新打包都要使用同次生成的安装包、blockmap 和清单。公开上传后可运行 `npm run release:readback -- v1.8.1`，与该次构建的本地文件比较。另见[开发路线图](./roadmap.zh-CN.md)与[本地接力流程](./upgrade-relay.zh-CN.md)。接力脚本只供维护者使用，安装与运行桌宠无需接力环境。
 
 ## Architecture and storage
 
-Electron's [main process](../electron/main.ts) owns the tray, shortcuts, timers, updates and disk writes. [Preload](../electron/preload.ts) exposes a limited bridge. [IPC handlers](../electron/windowIpc.ts) check which window and frame sent a request. The stage receives active pets and rendering settings. Studio gets wardrobe thumbnails and requests individual originals for editing or explicitly selected exports.
-
-Use **提醒 → 从模板添加** for lunch, leaving work, bedtime or water breaks. Save to activate the new reminders. Upgrades preserve customized and enabled reminders. Right-click a pet and expand **互动** to adjust interaction settings or start an ambush with a second pet present.
-
-Local cutout uses up to four simultaneous downloads and a worker that shuts down after two idle minutes. Clearing the model cache leaves pets and drafts intact. Online redraw is separate. Expand **高级服务商配置** under **API 设置** to edit the provider, model and endpoint.
-
-The wardrobe index references separate image files. Growth and local memories have independent recovery options. Layout and drafts survive wardrobe recovery. Back up the entire data directory privately before upgrading. Restore a compatible backup before downgrading. A shared pet is a new identity. Pair totals, memories, invitations, drafts and credentials stay on the source device.
-
-The commands above run unit tests, type checks, desktop tests, documentation rendering and a local Windows build. The updater verifies the official manifest after downloading, when reusing a cached file and before starting installation. Users on v1.4.0 or earlier should [verify the file manually](./releases/v1.8.1.md#english). The installer is unsigned. Physical Windows installation, real multi-monitor behavior and the seven-day trial are separate from automated testing.
+[English technical documentation](./README.en.md#architecture-and-storage) · [Language settings](./README.en.md#language-settings) · [Roadmap](./roadmap.en.md)

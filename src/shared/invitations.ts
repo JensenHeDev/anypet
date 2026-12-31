@@ -1,3 +1,4 @@
+import { DEFAULT_LANGUAGE, translateText, type AppLanguage } from '../shared/i18n';
 import type { Personality } from './companion';
 import type { Toy } from './memory';
 import type { GlobalSettings } from './types';
@@ -35,7 +36,15 @@ const prompts: Record<Personality, Record<Toy, string>> = {
   curious: { ball: '猜猜这次球会弹到哪儿？', food: '今天的零食是什么味道？', box: '再看看箱子里有什么？' },
 };
 
-export function invitationText({ toy, count }: PlayInvitation, trait: Personality) {
+export function invitationText({ toy, count }: PlayInvitation, trait: Personality, language: AppLanguage = DEFAULT_LANGUAGE) {
+  if (language === 'en-US') {
+    const fact = {
+      ball: 'Yesterday I caught ' + count + (count === 1 ? ' ball.' : ' balls.'),
+      food: 'You fed me ' + count + (count === 1 ? ' time' : ' times') + ' yesterday.',
+      box: 'Yesterday I hid in a box ' + count + (count === 1 ? ' time.' : ' times.'),
+    };
+    return fact[toy] + ' ' + translateText(prompts[trait][toy], language);
+  }
   const fact = { ball: '我接住了 ' + count + ' 个球', food: '你喂了我 ' + count + ' 次',
     box: '我躲进纸箱 ' + count + ' 次' };
   return '昨天' + fact[toy] + '。' + prompts[trait][toy];

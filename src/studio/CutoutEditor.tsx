@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './desktopControls.css';
 import {
@@ -281,18 +282,18 @@ function saveSessionAiMask(
   }
 }
 
-function sanitizeSuggestedName(raw?: string): string {
-  if (!raw) return '我的新桌宠';
+function sanitizeSuggestedName(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
   const base = raw.replace(/\.[^.]+$/, '').trim();
-  if (!base) return '我的新桌宠';
+  if (!base) return fallback;
   if (
     /^[a-f0-9]{12,}$/i.test(base) ||
     /^[a-f0-9]{8}-[a-f0-9-]{8,}$/i.test(base) ||
     /^(img|wx_camera|mmexport|screenshot|photo|image|dsc|pxl)[-_]?\d{6,}$/i.test(base)
   ) {
-    return '我的新桌宠';
+    return fallback;
   }
-  return base.slice(0, 16) || '我的新桌宠';
+  return base.slice(0, 16) || fallback;
 }
 
 const DEFAULT_EYES: EyeAccessoryConfig = {
@@ -323,7 +324,8 @@ export default function CutoutEditor({
   onSaved,
   onCancelEdit,
 }: CutoutEditorProps) {
-  const [petName, setPetName] = useState('我的新桌宠');
+  const { t, language } = useI18n();
+  const [petName, setPetName] = useState(t('我的新桌宠'));
   const [liveliness, setLiveliness] = useState<Liveliness>('normal');
   const [scale, setScale] = useState(0.65);
   const [outlineEnabled, setOutlineEnabled] = useState(true);
@@ -563,16 +565,16 @@ export default function CutoutEditor({
       else if (mode === 'wand') next = magicWandCutout(src, tol, seeds);
       else {
         processingLockRef.current = true;
-        setProcessingText('正在启动本地 AI 抠图…');
+        setProcessingText(t('正在启动本地 AI 抠图…'));
         setProcessingProgress(0);
         try {
           next = await runAiBackgroundRemoval(src, info => {
-            setProcessingText(info.label);
+            setProcessingText(t(info.label));
             setProcessingProgress(info.ratio);
           });
         } catch (error) {
-          const reason = error instanceof Error ? error.message : '本机抠图失败。';
-          setErrorMsg(reason + ' 已保留当前编辑，可继续用画笔，或点「纯色秒抠」处理原图。');
+          const reason = error instanceof Error ? t(error.message) : t('本机抠图失败。');
+          setErrorMsg(reason + t(' 已保留当前编辑，可继续用画笔，或点「纯色秒抠」处理原图。'));
           return null;
         } finally {
           processingLockRef.current = false;
@@ -658,7 +660,7 @@ export default function CutoutEditor({
     setHasImage(true);
     refreshAiCachedFlag();
     if (suggestedName) {
-      setPetName(sanitizeSuggestedName(suggestedName));
+      setPetName(sanitizeSuggestedName(suggestedName, t('我的新桌宠')));
     }
 
     if (options?.autoAiCutout && !hasExistingTransparency(srcCanvas)) {
@@ -692,7 +694,7 @@ export default function CutoutEditor({
         if (autoImport.autoDeploy && norm) {
           const profile: PetProfile = {
             id: `pet-photo-${Date.now()}`,
-            name: autoImport.name || '我的新桌宠',
+            name: autoImport.name || t('我的新桌宠'),
             imageDataUrl: norm.dataUrl,
             originalImageDataUrl: originalPhotoDataUrlRef.current ?? undefined,
             width: norm.width,
@@ -712,7 +714,7 @@ export default function CutoutEditor({
           }
         }
       } catch {
-        if (!cancelled) setErrorMsg('导入或投放失败，请检查图片格式和存档后重试。');
+        if (!cancelled) setErrorMsg(t('导入或投放失败，请检查图片格式和存档后重试。'));
       } finally {
         if (!cancelled) {
           setDocumentBusy(false);
@@ -782,7 +784,7 @@ export default function CutoutEditor({
         const info: AppliedCartoonInfo = {
           styleId: 'imported_sheet',
           outputMode: 'sprite_sheet',
-          label: '多姿态精灵图',
+          label: t('多姿态精灵图'),
         };
         setAppliedCartoon(info);
         appliedCartoonRef.current = info;
@@ -836,7 +838,7 @@ export default function CutoutEditor({
         width: editingPet.width,
         height: editingPet.height,
       });
-    })().catch(() => setErrorMsg('无法打开宠物图片，请先检查衣柜。')).finally(() => setDocumentBusy(false));
+    })().catch(() => setErrorMsg(t('无法打开宠物图片，请先检查衣柜。'))).finally(() => setDocumentBusy(false));
   }, [editingPet]);
 
   // Global Ctrl+V paste listener
@@ -849,7 +851,7 @@ export default function CutoutEditor({
         if (item.type.startsWith('image/')) {
           const blob = item.getAsFile();
           if (!blob) continue;
-          await handleFileInput(blob, '剪贴板萌宠');
+          await handleFileInput(blob, t('剪贴板萌宠'));
           break;
         }
       }
@@ -872,7 +874,7 @@ export default function CutoutEditor({
   const liveProfile: PetProfile | null = normalizedSprite
     ? {
         id: 'studio-preview-pet',
-        name: petName.trim() || '我的新桌宠',
+        name: petName.trim() || t('我的新桌宠'),
         imageDataUrl: normalizedSprite.dataUrl,
         width: normalizedSprite.width,
         height: normalizedSprite.height,
@@ -1200,12 +1202,12 @@ export default function CutoutEditor({
         brush: brushTool, brushSize, output: cartoonOutputMode, style: appliedCartoon?.styleId,
       };
       const saved = await window.anypet.saveDraft(value, copy ? undefined : draft);
-      if (!saved.ok) { setDraftError(saved.error); return; }
+      if (!saved.ok) { setDraftError(t(saved.error)); return; }
       setDraft(saved.value);
-      const time = new Date(saved.value.savedAt).toLocaleTimeString('zh-CN', { hour12: false });
-      setDraftNotice('上次保存 ' + time + ' · ' + draftSize(saved.value.bytes) + ' · 衣柜未变');
+      const time = new Date(saved.value.savedAt).toLocaleTimeString(language, { hour12: false });
+      setDraftNotice(t('上次保存 ') + time + ' · ' + draftSize(saved.value.bytes) + t(' · 衣柜未变'));
     } catch {
-      setDraftError('未能保存草稿，当前画布已保留。请检查磁盘空间后重试。');
+      setDraftError(t('未能保存草稿，当前画布已保留。请检查磁盘空间后重试。'));
     } finally {
       processingLockRef.current = false;
       setDocumentBusy(false);
@@ -1213,9 +1215,9 @@ export default function CutoutEditor({
   }
 
   async function resumeDraft(item: DraftSummary) {
-    if (processingLockRef.current) return '请等待当前操作完成。';
+    if (processingLockRef.current) return t('请等待当前操作完成。');
     const opened = await window.anypet.openDraft(item);
-    if (!opened.ok) return opened.error;
+    if (!opened.ok) return t(opened.error);
     const value = opened.value;
     const { photo, source, work, poses, alignments: edits } = await decodeDraft(value);
     const pet = value.target ? await window.anypet.getPetForEdit(value.target.id) : null;
@@ -1224,7 +1226,7 @@ export default function CutoutEditor({
     const info: AppliedCartoonInfo | null = value.style ? {
       styleId: value.style,
       outputMode: value.poses ? 'sprite_sheet' : 'single',
-      label: CARTOON_STYLE_OPTIONS.find(option => option.id === value.style)?.label ?? '多姿态精灵图',
+      label: CARTOON_STYLE_OPTIONS.find(option => option.id === value.style)?.label ?? t('多姿态精灵图'),
     } : null;
 
     // All decodes succeeded. Install the complete document together without
@@ -1289,8 +1291,8 @@ export default function CutoutEditor({
     setHasImage(true);
     renderEditorCanvas();
     setDraft(item);
-    setDraftNotice(value.target && !target ? '原宠已不可用，将作为新宠物编辑。'
-      : target ? '正在续编「' + target.name + '」，同步后才会修改原宠。' : '已打开草稿，尚未投放。');
+    setDraftNotice(value.target && !target ? t('原宠已不可用，将作为新宠物编辑。')
+      : target ? t('正在续编「') + target.name + t('」，同步后才会修改原宠。') : t('已打开草稿，尚未投放。'));
   }
 
   const handleDeploy = async (saveAsNew = false) => {
@@ -1304,7 +1306,7 @@ export default function CutoutEditor({
       id: isUpdatingExisting
         ? editingPet!.id
         : `pet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: petName.trim() || '我的新桌宠',
+      name: petName.trim() || t('我的新桌宠'),
       imageDataUrl: separateMain || poseSprites?.idle || normalizedSprite.dataUrl,
       ...(persistedOriginal && (!isUpdatingExisting || persistedOriginal !== editingPet.originalImageDataUrl) &&
         { originalImageDataUrl: persistedOriginal }),
@@ -1324,7 +1326,7 @@ export default function CutoutEditor({
     try {
       await window.anypet.upsertPet(profile, isUpdatingExisting ? editingPet.createdAt : undefined);
     } catch {
-      setErrorMsg('保存失败，请检查原宠是否仍在衣柜和磁盘空间。可先保存草稿。');
+      setErrorMsg(t('保存失败，请检查原宠是否仍在衣柜和磁盘空间。可先保存草稿。'));
       return;
     } finally {
       processingLockRef.current = false;
@@ -1342,7 +1344,7 @@ export default function CutoutEditor({
     try {
       await ingestDataUrl(await fileOrBlobToDataUrl(file), name);
     } catch {
-      setErrorMsg('无法读取这张图片，请检查文件格式。');
+      setErrorMsg(t('无法读取这张图片，请检查文件格式。'));
     } finally { setDocumentBusy(false); }
   };
 
@@ -1393,7 +1395,7 @@ export default function CutoutEditor({
     appliedCartoonRef.current = null;
     setShowApiConfig(false);
     if (!editingPet) {
-      setPetName('我的新桌宠');
+      setPetName(t('我的新桌宠'));
     }
   };
 
@@ -1431,7 +1433,7 @@ export default function CutoutEditor({
       const result = await window.anypet.changeAi(action === 'save' || action === 'session'
         ? { action, settings, replacement: apiKeyInput.trim() || undefined } : { action });
       if (!result.ok) {
-        setConfigError(result.error);
+        setConfigError(t(result.error));
         return;
       }
       setApiKeyInput('');
@@ -1439,10 +1441,10 @@ export default function CutoutEditor({
       setProviderInput(result.status.provider);
       setBaseUrlInput(result.status.baseUrl);
       setModelInput(result.status.model);
-      setConfigNotice(action === 'clear' ? '已清除密钥' : action === 'end-session' ? '已结束本次使用' :
-        action === 'session' ? '本次配置已生效，退出应用后失效' : '已使用系统保护保存');
+      setConfigNotice(action === 'clear' ? t('已清除密钥') : action === 'end-session' ? t('已结束本次使用') :
+        action === 'session' ? t('本次配置已生效，退出应用后失效') : t('已使用系统保护保存'));
     } catch {
-      setConfigError('无法更新配置，请重试。');
+      setConfigError(t('无法更新配置，请重试。'));
     } finally {
       setConfigBusy(false);
     }
@@ -1489,7 +1491,7 @@ export default function CutoutEditor({
       const info: AppliedCartoonInfo = {
         styleId: cached.styleId,
         outputMode: 'sprite_sheet',
-        label: `${cached.label} · 4姿态`,
+        label: t("{0} · 4姿态", t(cached.label)),
         cacheKey,
       };
       setAppliedCartoon(info);
@@ -1557,12 +1559,12 @@ export default function CutoutEditor({
     }
 
     if (!online || !navigator.onLine) {
-      setErrorMsg('当前离线，未发送图片。可选已缓存的风格，或继续用纯色秒抠和画笔。');
+      setErrorMsg(t('当前离线，未发送图片。可选已缓存的风格，或继续用纯色秒抠和画笔。'));
       return;
     }
     if (!aiCartoonSettings?.configured) {
       setShowApiConfig(true);
-      setErrorMsg('请先在 API 设置中配置密钥。');
+      setErrorMsg(t('请先在 API 设置中配置密钥。'));
       return;
     }
 
@@ -1579,7 +1581,7 @@ export default function CutoutEditor({
     if (processingLockRef.current) return;
     setRedraw(undefined);
     if (!online || !navigator.onLine) {
-      setErrorMsg('当前离线，未发送图片。可继续本地编辑。');
+      setErrorMsg(t('当前离线，未发送图片。可继续本地编辑。'));
       return;
     }
     const styleId = request.style;
@@ -1587,7 +1589,7 @@ export default function CutoutEditor({
     const cacheKey = getCartoonCacheKey(styleId, outputMode);
     const label = CARTOON_STYLE_OPTIONS.find(opt => opt.id === styleId)!.label;
     processingLockRef.current = true;
-    setProcessingText(`正在基于原图重绘「${label}」…`);
+    setProcessingText(t("正在基于原图重绘「{0}」…", t(label)));
     setProcessingProgress(0.16);
     const timer = window.setInterval(() => {
       setProcessingProgress(prev => prev < 0.8 ? Math.min(0.8, prev + 0.04) : prev);
@@ -1598,12 +1600,12 @@ export default function CutoutEditor({
     let disconnect!: () => void;
     const interrupted = new Promise<never>((_, reject) => { disconnect = () => reject(); });
     window.addEventListener('offline', disconnect);
-    const notice = ' 已保留当前编辑，未自动重试。再次发送前请先核对服务商记录。';
+    const notice = t(' 已保留当前编辑，未自动重试。再次发送前请先核对服务商记录。');
     try {
       const res = await Promise.race([window.anypet.cartoonizeImage(request), interrupted]);
       window.removeEventListener('offline', disconnect);
       if (!res.ok || !res.imageDataUrl) {
-        setErrorMsg((res.error || '在线重绘失败。') + notice);
+        setErrorMsg((res.error ? t(res.error) : t('在线重绘失败。')) + notice);
         return;
       }
 
@@ -1612,7 +1614,7 @@ export default function CutoutEditor({
       let entry: CachedCartoonResult;
       if (outputMode === 'sprite_sheet') {
         const sliced = await sliceAndNormalizeSpriteSheet(res.imageDataUrl, (text, ratio) => {
-          setProcessingText(text);
+          setProcessingText(t(text));
           setProcessingProgress(ratio);
         });
         entry = {
@@ -1620,13 +1622,13 @@ export default function CutoutEditor({
           poseDataUrls: sliced.dataUrls, width: sliced.width, height: sliced.height,
         };
       } else {
-        setProcessingText('正在本机处理重绘结果…');
+        setProcessingText(t('正在本机处理重绘结果…'));
         const source = drawImageToWorkingCanvas(await loadImageElement(res.imageDataUrl), 768);
         const mode = hasExistingTransparency(source) ? 'original'
           : hasUniformLightBackground(source) ? 'wand' : 'ai';
         const work = mode === 'original' ? source : mode === 'wand' ? magicWandCutout(source, 34)
           : await runAiBackgroundRemoval(source, info => {
-              setProcessingText(info.label);
+              setProcessingText(t(info.label));
               setProcessingProgress(info.ratio);
             });
         entry = {
@@ -1638,7 +1640,7 @@ export default function CutoutEditor({
       syncCachedCartoonKeys();
       applyCachedCartoonResult(entry, cacheKey);
     } catch {
-      setErrorMsg('重绘中断或结果无法处理。' + notice);
+      setErrorMsg(t('重绘中断或结果无法处理。') + notice);
     } finally {
       window.removeEventListener('offline', disconnect);
       window.clearInterval(timer);
@@ -1652,7 +1654,7 @@ export default function CutoutEditor({
   const isBusy = editorBusy || !!poseDialog;
   const editing = hasImage || isBusy || isDraggingFile || showDrafts || showApiConfig || !!redraw;
   useLayoutEffect(() => { onEditingChange(editing); }, [editing, onEditingChange]);
-  const poseLabel = PET_POSE_META.find(meta => meta.key === selectedPose)!.label;
+  const poseLabel = t(PET_POSE_META.find(meta => meta.key === selectedPose)!.label);
   const poseCanvas = poseCanvasesRef.current[selectedPose];
   const poseSize = poseCanvasesRef.current.idle ?? poseCanvas;
   const poseAlignment = alignments.current[selectedPose];
@@ -1690,16 +1692,16 @@ export default function CutoutEditor({
       >
         <div className="draft-bar">
           <button type="button" disabled={isBusy} onClick={() => setShowDrafts(true)}>
-            <FolderOpen size={15} aria-hidden />草稿箱
+            <FolderOpen size={15} aria-hidden />{t("草稿箱")}
           </button>
           {hasImage && <>
             <button type="button" disabled={!normalizedSprite || isBusy} onClick={() => void saveDraft()}>
-              <Save size={15} aria-hidden />{draft ? '更新草稿' : '保存草稿'}
+              <Save size={15} aria-hidden />{draft ? t('更新草稿') : t('保存草稿')}
             </button>
-            {draft && <button type="button" disabled={isBusy} onClick={() => void saveDraft(true)}>另存草稿</button>}
+            {draft && <button type="button" disabled={isBusy} onClick={() => void saveDraft(true)}>{t("另存草稿")}</button>}
           </>}
           {draftError ? <span role="alert">{draftError}</span> :
-            <span role="status">{draftNotice || '手动保存原图和编辑进度，仅存于本机。'}</span>}
+            <span role="status">{draftNotice || t('手动保存原图和编辑进度，仅存于本机。')}</span>}
         </div>
         {showDrafts && <DraftDialog hasImage={hasImage} current={draft} resume={resumeDraft}
           close={() => setShowDrafts(false)} removed={item => { if (item.id === draft?.id) detachDraft(); }} />}
@@ -1724,7 +1726,7 @@ export default function CutoutEditor({
               }}
             >
               <ImagePlus size={14} />
-              上传照片
+              {t("上传照片")}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1741,7 +1743,7 @@ export default function CutoutEditor({
 
             {!showCartoonPanel && (
               <ModePill active={false} disabled={isBusy} icon={<KeyRound size={13} />}
-                label={aiCartoonSettings?.savedKey === 'legacy' ? 'API 设置 · 待迁移' : 'API 设置'}
+                label={aiCartoonSettings?.savedKey === 'legacy' ? t('API 设置 · 待迁移') : t('API 设置')}
                 onClick={() => setShowApiConfig(true)} />
             )}
             {hasImage && (
@@ -1749,28 +1751,28 @@ export default function CutoutEditor({
                 <ModePill
                   active={activeToolMode === 'original'}
                   disabled={isBusy}
-                  label="保留原图"
+                  label={t("保留原图")}
                   onClick={() => void handleSwitchToOriginalCutoutMode('original')}
                 />
                 <ModePill
                   active={activeToolMode === 'ai'}
                   disabled={isBusy}
                   icon={<Sparkles size={13} />}
-                  label={aiCachedForCurrent ? 'AI 智能抠图 · 复用本图' : 'AI 智能抠图'}
+                  label={aiCachedForCurrent ? t('AI 智能抠图 · 复用本图') : t('AI 智能抠图')}
                   onClick={() => void handleSwitchToOriginalCutoutMode('ai')}
                 />
                 <ModePill
                   active={activeToolMode === 'wand'}
                   disabled={isBusy}
                   icon={<Wand2 size={13} />}
-                  label="纯色秒抠"
+                  label={t("纯色秒抠")}
                   onClick={() => void handleSwitchToOriginalCutoutMode('wand')}
                 />
                 <ModePill
                   active={activeToolMode === 'cartoon'}
                   disabled={isBusy}
                   icon={<Palette size={13} />}
-                  label={appliedCartoon ? `转卡通 · ${appliedCartoon.label.split(' · ')[0]}` : '转卡通桌宠'}
+                  label={appliedCartoon ? t("转卡通 · {0}", t(appliedCartoon.label.split(' · ')[0])) : t('转卡通桌宠')}
                   onClick={() => {
                     if (processingLockRef.current) return;
                     setErrorMsg(null);
@@ -1787,7 +1789,7 @@ export default function CutoutEditor({
               <button
                 type="button"
                 disabled={isBusy}
-                title="删除当前图片并返回上传界面"
+                title={t("删除当前图片并返回上传界面")}
                 onClick={handleClearImage}
                 style={{
                   display: 'inline-flex',
@@ -1805,7 +1807,7 @@ export default function CutoutEditor({
                 }}
               >
                 <Trash2 size={12} />
-                清空
+                {t("清空")}
               </button>
             )}
 
@@ -1828,29 +1830,29 @@ export default function CutoutEditor({
                   fontSize: 12,
                 }}
               >
-                新建其他宠物
+                {t("新建其他宠物")}
               </button>
             )}
           </div>
         </div>
 
         <div className="cutout-status" role="status">
-          <span>本机抠图 · {cutoutStatus.runtime}</span>
-          <span>{cutoutStatus.model}{cutoutStatus.model === '模型下载中' && ` ${cutoutStatus.percent}%`}</span>
-          {cutoutStatus.resident && <span>空闲 2 分钟后释放内存</span>}
+          <span>{t("本机抠图 ·")} {t(cutoutStatus.runtime)}</span>
+          <span>{t(cutoutStatus.model)}{cutoutStatus.model === '模型下载中' && ` ${cutoutStatus.percent}%`}</span>
+          {cutoutStatus.resident && <span>{t("空闲 2 分钟后释放内存")}</span>}
           {cutoutStatus.model === '模型已缓存' &&
             <button type="button" disabled={cutoutStatus.busy || !!processingText} onClick={() => {
-              if (window.confirm('清除本机抠图模型？下次使用需要联网重新下载，照片和草稿不受影响。')) {
-                void clearModelCache().catch(() => window.alert('清除失败，请关闭工坊后重试。'));
+              if (window.confirm(t('清除本机抠图模型？下次使用需要联网重新下载，照片和草稿不受影响。'))) {
+                void clearModelCache().catch(() => window.alert(t('清除失败，请关闭工坊后重试。')));
               }
-            }}>清除模型缓存</button>}
+            }}>{t("清除模型缓存")}</button>}
           {cutoutStatus.model === '模型下载中' && processingText &&
-            <button type="button" onClick={cancelModelDownload}>停止下载，继续编辑</button>}
-          {!online ? <strong>离线 · 纯色秒抠和画笔可用</strong>
-            : cutoutStatus.model === '模型未下载' && <span>首次使用需联网，不上传照片</span>}
+            <button type="button" onClick={cancelModelDownload}>{t("停止下载，继续编辑")}</button>}
+          {!online ? <strong>{t("离线 · 纯色秒抠和画笔可用")}</strong>
+            : cutoutStatus.model === '模型未下载' && <span>{t("首次使用需联网，不上传照片")}</span>}
         </div>
-        {redraw && <RedrawDialog request={redraw} provider={getProviderPreset(redraw.confirmed.provider).label}
-          style={CARTOON_STYLE_OPTIONS.find(opt => opt.id === redraw.style)!.label}
+        {redraw && <RedrawDialog request={redraw} provider={t(getProviderPreset(redraw.confirmed.provider).label)}
+          style={t(CARTOON_STYLE_OPTIONS.find(opt => opt.id === redraw.style)!.label)}
           legacy={isLegacyPetWithoutOriginal} cancel={() => setRedraw(undefined)}
           send={() => void sendRedraw(redraw)} />}
 
@@ -1871,7 +1873,7 @@ export default function CutoutEditor({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: '#ffd3bd' }}>
-                  ✨ 照片人物转卡通桌宠
+                  {t("✨ 照片人物转卡通桌宠")}
                 </span>
                 {aiCartoonSettings?.configured ? (
                   <span
@@ -1883,7 +1885,7 @@ export default function CutoutEditor({
                       color: '#86efac',
                     }}
                   >
-                    {getProviderPreset(aiCartoonSettings.provider).shortLabel} · {aiCartoonSettings.sessionOnly ? '仅本次使用' : '已配置'}
+                    {t(getProviderPreset(aiCartoonSettings.provider).shortLabel)} · {aiCartoonSettings.sessionOnly ? t('仅本次使用') : t('已配置')}
                   </span>
                 ) : (
                   <button
@@ -1900,7 +1902,7 @@ export default function CutoutEditor({
                       fontWeight: 600,
                     }}
                   >
-                    未配置 Key · 去设置
+                    {t("未配置 Key · 去设置")}
                   </button>
                 )}
               </div>
@@ -1910,8 +1912,8 @@ export default function CutoutEditor({
                   <div
                     title={
                       isLegacyPetWithoutOriginal
-                        ? '该宠物由旧版保存，未保留上传原照；当前将使用宠物图作为参考，可点击“换原照”重新上传'
-                        : '所有 AI 风格均锁定基于此最初上传的原照片生成，绝不二次加工'
+                        ? t('该宠物由旧版保存，未保留上传原照；当前将使用宠物图作为参考，可点击“换原照”重新上传')
+                        : t('所有 AI 风格均锁定基于此最初上传的原照片生成，绝不二次加工')
                     }
                     style={{
                       display: 'inline-flex',
@@ -1931,7 +1933,7 @@ export default function CutoutEditor({
                   >
                     <img
                       src={originalThumbUrl}
-                      alt="参考原图"
+                      alt={t("参考原图")}
                       style={{
                         width: 20,
                         height: 20,
@@ -1940,7 +1942,7 @@ export default function CutoutEditor({
                         background: '#0f172a',
                       }}
                     />
-                    <span>{isLegacyPetWithoutOriginal ? '旧档无原照' : '基准：原照片'}</span>
+                    <span>{isLegacyPetWithoutOriginal ? t('旧档无原照') : t('基准：原照片')}</span>
                     {isLegacyPetWithoutOriginal && (
                       <button
                         type="button"
@@ -1957,7 +1959,7 @@ export default function CutoutEditor({
                           cursor: isBusy ? 'not-allowed' : 'pointer',
                         }}
                       >
-                        换原照
+                        {t("换原照")}
                       </button>
                     )}
                   </div>
@@ -1982,7 +1984,7 @@ export default function CutoutEditor({
                   }}
                 >
                   <Settings size={12} />
-                  API 设置
+                  {t("API 设置")}
                 </button>
               </div>
             </div>
@@ -2009,7 +2011,7 @@ export default function CutoutEditor({
                       cursor: isBusy ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    🎬 多姿态精灵图 (4动作 · 推荐)
+                    {t("🎬 多姿态精灵图 (4动作 · 推荐)")}
                   </button>
                   <button
                     type="button"
@@ -2029,7 +2031,7 @@ export default function CutoutEditor({
                       cursor: isBusy ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    🖼️ 单图贴纸
+                    {t("🖼️ 单图贴纸")}
                   </button>
                 </div>
 
@@ -2039,7 +2041,7 @@ export default function CutoutEditor({
                       <button
                         type="button"
                         disabled={isBusy}
-                        title="基于原照片重新生成当前风格"
+                        title={t("基于原照片重新生成当前风格")}
                         onClick={() =>
                           void handleApplyCartoonStyle(appliedCartoon.styleId as CartoonStyleId, {
                             forceRegenerate: true,
@@ -2060,13 +2062,13 @@ export default function CutoutEditor({
                         }}
                       >
                         <RefreshCw size={11} />
-                        重新生成
+                        {t("重新生成")}
                       </button>
                     )}
                     <button
                       type="button"
                       disabled={isBusy}
-                      title="还原为上传的原照片（保留已生成的风格缓存）"
+                      title={t("还原为上传的原照片（保留已生成的风格缓存）")}
                       onClick={() => void handleRestoreOriginalPhoto()}
                       style={{
                         display: 'inline-flex',
@@ -2083,14 +2085,14 @@ export default function CutoutEditor({
                       }}
                     >
                       <Undo2 size={11} />
-                      还原原图
+                      {t("还原原图")}
                     </button>
                   </div>
                 ) : (
                   <span style={{ fontSize: 11, color: '#94a3b8' }}>
                     {cartoonOutputMode === 'sprite_sheet'
-                      ? '1次生成 待机/行走/睡觉/互动 四宫格并自动切分对齐'
-                      : '生成单张全身 Q 版静态贴纸'}
+                      ? t('1次生成 待机/行走/睡觉/互动 四宫格并自动切分对齐')
+                      : t('生成单张全身 Q 版静态贴纸')}
                   </span>
                 )}
               </div>
@@ -2115,8 +2117,8 @@ export default function CutoutEditor({
                       disabled={isBusy}
                       title={
                         isCached
-                          ? `已缓存「${opt.label}」，点击可零费用秒切`
-                          : `基于原照片用 AI 生成「${opt.label}」`
+                          ? t("已缓存「{0}」，点击可零费用秒切", t(opt.label))
+                          : t("基于原照片用 AI 生成「{0}」", t(opt.label))
                       }
                       onClick={() => void handleApplyCartoonStyle(opt.id)}
                       style={{
@@ -2139,7 +2141,7 @@ export default function CutoutEditor({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
                         <span style={{ fontSize: 12, fontWeight: 600, color: isActive ? '#ffd3bd' : '#f1f5f9' }}>
-                          {opt.label}
+                          {t(opt.label)}
                         </span>
                         <span
                           style={{
@@ -2154,7 +2156,7 @@ export default function CutoutEditor({
                             flexShrink: 0,
                           }}
                         >
-                          {isCached ? '✓ 已缓存' : '在线'}
+                          {isCached ? t('✓ 已缓存') : t('在线')}
                         </span>
                       </div>
                       <span
@@ -2166,7 +2168,7 @@ export default function CutoutEditor({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {opt.desc}
+                        {t(opt.desc)}
                       </span>
                     </button>
                   );
@@ -2198,7 +2200,7 @@ export default function CutoutEditor({
             <span style={{ userSelect: 'text', cursor: 'text' }}>{errorMsg}</span>
             <button
               type="button"
-              title="关闭提示"
+              title={t("关闭提示")}
               onClick={() => setErrorMsg(null)}
               style={{
                 border: 'none',
@@ -2237,34 +2239,34 @@ export default function CutoutEditor({
               <ToolButton
                 active={brushTool === 'none'}
                 disabled={isBusy}
-                label={cutoutMode === 'wand' ? '点击背景吸除' : '查看'}
+                label={cutoutMode === 'wand' ? t('点击背景吸除') : t('查看')}
                 onClick={() => setBrushTool('none')}
               />
               <ToolButton
                 active={brushTool === 'erase'}
                 disabled={isBusy}
                 icon={<Eraser size={13} />}
-                label="橡皮擦"
+                label={t("橡皮擦")}
                 onClick={() => setBrushTool('erase')}
               />
               <ToolButton
                 active={brushTool === 'restore'}
                 disabled={isBusy}
                 icon={<Paintbrush size={13} />}
-                label="恢复画笔"
+                label={t("恢复画笔")}
                 onClick={() => setBrushTool('restore')}
               />
               <ToolButton
                 active={false}
                 disabled={isBusy}
                 icon={<RotateCcw size={13} />}
-                label="撤销"
+                label={t("撤销")}
                 onClick={handleUndo}
               />
 
               {brushTool !== 'none' && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 6 }}>
-                  <span>笔刷 {brushSize}px</span>
+                  <span>{t("笔刷")} {brushSize}px</span>
                   <input
                     type="range"
                     min={8}
@@ -2279,7 +2281,7 @@ export default function CutoutEditor({
 
               {cutoutMode === 'wand' && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 6 }}>
-                  <span>容差 {wandTolerance}</span>
+                  <span>{t("容差")} {wandTolerance}</span>
                   <input
                     type="range"
                     min={10}
@@ -2302,7 +2304,7 @@ export default function CutoutEditor({
                 active={false}
                 disabled={isBusy}
                 icon={<RefreshCw size={12} />}
-                label="重新抠图"
+                label={t("重新抠图")}
                 onClick={() =>
                   void applyCutoutMode('ai', wandTolerance, undefined, { forceRecompute: true })
                 }
@@ -2368,7 +2370,7 @@ export default function CutoutEditor({
                     {thumbUrl ? (
                       <img
                         src={thumbUrl}
-                        alt={meta.label}
+                        alt={t(meta.label)}
                         style={{ maxWidth: '92%', maxHeight: '92%', objectFit: 'contain' }}
                       />
                     ) : (
@@ -2383,7 +2385,7 @@ export default function CutoutEditor({
                         color: isSelected ? '#ffd3bd' : '#f1f5f9',
                       }}
                     >
-                      {meta.emoji} {meta.label}
+                      {meta.emoji} {t(meta.label)}
                     </div>
                     <div
                       style={{
@@ -2394,7 +2396,7 @@ export default function CutoutEditor({
                         textOverflow: 'ellipsis',
                       }}
                     >
-                      {meta.hint}
+                      {t(meta.hint)}
                     </div>
                   </div>
                 </button>
@@ -2404,22 +2406,22 @@ export default function CutoutEditor({
               {/* The native modal makes its opener inert and restores focus on close. */}
               <button type="button" aria-haspopup="dialog" disabled={editorBusy || !poseSprites[selectedPose] || !poseSize}
                 onClick={() => setPoseDialog('replace')}>
-                <Replace size={15} aria-hidden />替换此姿态
+                <Replace size={15} aria-hidden />{t("替换此姿态")}
               </button>
               <button type="button" aria-haspopup="dialog" disabled={editorBusy || !poseSprites[selectedPose] || !poseCanvas}
-                title="调脚底线、调大小、与待机叠图" onClick={() => setPoseDialog('align')}>
-                <AlignEndHorizontal size={15} aria-hidden />姿态对齐
+                title={t("调脚底线、调大小、与待机叠图")} onClick={() => setPoseDialog('align')}>
+                <AlignEndHorizontal size={15} aria-hidden />{t("姿态对齐")}
               </button>
               {priorPoses.current[selectedPose] && (
                 <button type="button" disabled={isBusy} onClick={() => replacePose()}
-                  title="恢复替换前的姿态，放弃此后在这张图上的对齐和画笔修改">
-                  <Undo2 size={15} aria-hidden />撤回替换
+                  title={t("恢复替换前的姿态，放弃此后在这张图上的对齐和画笔修改")}>
+                  <Undo2 size={15} aria-hidden />{t("撤回替换")}
                 </button>
               )}
               <span role="status">{poseAlignment
-                ? poseLabel + ' · ' + poseAlignment.size + '% · 距底 ' + poseAlignment.bottom + ' px'
-                : priorPoses.current[selectedPose] ? '已替换「' + poseLabel + '」，仅当前画布生效。'
-                  : '只改「' + poseLabel + '」 · 替换用透明 PNG'}</span>
+                ? poseLabel + ' · ' + poseAlignment.size + t('% · 距底 ') + poseAlignment.bottom + ' px'
+                : priorPoses.current[selectedPose] ? t('已替换「') + poseLabel + t('」，仅当前画布生效。')
+                  : t('只改「') + poseLabel + t('」 · 替换用透明 PNG')}</span>
             </div>
             {poseDialog === 'replace' && poseSize && poseSprites[selectedPose] && (
               <PoseReplacementDialog label={poseLabel} current={poseSprites[selectedPose]} size={poseSize}
@@ -2450,10 +2452,10 @@ export default function CutoutEditor({
             <div style={{ textAlign: 'center', padding: 28, color: '#94a3b8' }}>
               <div style={{ fontSize: 40, marginBottom: 10 }}>📸</div>
               <div style={{ fontSize: 15, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>
-                拖入照片、点击上方上传，或直接按 Ctrl+V 粘贴截图
+                {t("拖入照片、点击上方上传，或直接按 Ctrl+V 粘贴截图")}
               </div>
               <div style={{ fontSize: 12.5, lineHeight: 1.7 }}>
-                猫猫狗狗、真人头像、二次元立绘、甚至保温杯/小石头，都能一键变成桌宠！
+                {t("猫猫狗狗、真人头像、二次元立绘、甚至保温杯/小石头，都能一键变成桌宠！")}
               </div>
             </div>
           ) : (
@@ -2528,10 +2530,10 @@ export default function CutoutEditor({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <span style={{ fontWeight: 700, fontSize: 14, color: '#f8fafc' }}>
-            2.5D 果冻动态预览
+            {t("2.5D 果冻动态预览")}
           </span>
           <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
-            {eyes.enabled ? '拖动宠物可调整眼睛位置' : '点击宠物可测试 Q 弹回弹'}
+            {eyes.enabled ? t('拖动宠物可调整眼睛位置') : t('点击宠物可测试 Q 弹回弹')}
           </span>
         </div>
 
@@ -2560,7 +2562,7 @@ export default function CutoutEditor({
                     cursor: 'pointer',
                   }}
                 >
-                  {meta.emoji} 试看{meta.label}
+                  {meta.emoji} {t('试看{0}', t(meta.label))}
                 </button>
               );
             })}
@@ -2615,7 +2617,7 @@ export default function CutoutEditor({
           />
           {!normalizedSprite && (
             <div style={{ position: 'absolute', color: '#64748b', fontSize: 12.5 }}>
-              上传照片后在此实时预览呼吸与动态效果
+              {t("上传照片后在此实时预览呼吸与动态效果")}
             </div>
           )}
         </div>
@@ -2623,13 +2625,13 @@ export default function CutoutEditor({
         {/* Pet Settings */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: '#cbd5e1' }}>
-            <span>宠物昵称</span>
+            <span>{t("宠物昵称")}</span>
             <input
               type="text"
               value={petName}
               maxLength={20}
               onChange={(e) => setPetName(e.target.value)}
-              placeholder="给它起个名字吧"
+              placeholder={t("给它起个名字吧")}
               style={{
                 padding: '8px 10px',
                 borderRadius: 9,
@@ -2644,7 +2646,7 @@ export default function CutoutEditor({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: '#cbd5e1' }}>
-              <span>桌面体型：{Math.round(scale * 100)}%</span>
+              <span>{t("桌面体型：")}{Math.round(scale * 100)}%</span>
               <input
                 type="range"
                 min={0.4}
@@ -2657,7 +2659,7 @@ export default function CutoutEditor({
             </label>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: '#cbd5e1' }}>
-              <span>活泼程度</span>
+              <span>{t("活泼程度")}</span>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
                 {(['calm', 'normal', 'hyper'] as Liveliness[]).map((lv) => (
                   <button
@@ -2677,7 +2679,7 @@ export default function CutoutEditor({
                       cursor: 'pointer',
                     }}
                   >
-                    {lv === 'calm' ? '安静' : lv === 'normal' ? '正常' : '活泼'}
+                    {lv === 'calm' ? t('安静') : lv === 'normal' ? t('正常') : t('活泼')}
                   </button>
                 ))}
               </div>
@@ -2692,7 +2694,7 @@ export default function CutoutEditor({
                 onChange={(e) => setOutlineEnabled(e.target.checked)}
                 style={{ accentColor: '#ff844b' }}
               />
-              白色贴纸描边
+              {t("白色贴纸描边")}
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
               <input
@@ -2701,7 +2703,7 @@ export default function CutoutEditor({
                 onChange={(e) => setFlipOnWalk(e.target.checked)}
                 style={{ accentColor: '#ff844b' }}
               />
-              走动自动转向
+              {t("走动自动转向")}
             </label>
           </div>
 
@@ -2720,7 +2722,7 @@ export default function CutoutEditor({
             <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#ffd3bd' }}>
                 <Eye size={15} />
-                点睛成精小眼睛（静物照片强烈推荐）
+                {t("点睛成精小眼睛（静物照片强烈推荐）")}
               </span>
               <input
                 type="checkbox"
@@ -2752,14 +2754,14 @@ export default function CutoutEditor({
                         cursor: 'pointer',
                       }}
                     >
-                      {opt.label}
+                      {t(opt.label)}
                     </button>
                   ))}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                    <span>眼距</span>
+                    <span>{t("眼距")}</span>
                     <input
                       type="range"
                       min={0.1}
@@ -2771,7 +2773,7 @@ export default function CutoutEditor({
                     />
                   </label>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                    <span>眼睛大小</span>
+                    <span>{t("眼睛大小")}</span>
                     <input
                       type="range"
                       min={0.035}
@@ -2791,7 +2793,7 @@ export default function CutoutEditor({
                     onChange={(e) => setEyes((p) => ({ ...p, blushEnabled: e.target.checked }))}
                     style={{ accentColor: '#ff844b' }}
                   />
-                  叠加害羞腮红
+                  {t("叠加害羞腮红")}
                 </label>
               </div>
             )}
@@ -2825,14 +2827,14 @@ export default function CutoutEditor({
             }}
           >
             <Rocket size={17} />
-            {editingPet ? '保存修改并同步到桌面' : '唤醒并投放到桌面！'}
+            {editingPet ? t('保存修改并同步到桌面') : t('唤醒并投放到桌面！')}
           </button>
 
           {editingPet && (
             <button
               type="button"
               disabled={!normalizedSprite || isBusy}
-              title="保留原宠物，把当前造型额外保存为一只新桌宠"
+              title={t("保留原宠物，把当前造型额外保存为一只新桌宠")}
               onClick={() => void handleDeploy(true)}
               style={{
                 padding: '12px 13px',
@@ -2846,7 +2848,7 @@ export default function CutoutEditor({
                 whiteSpace: 'nowrap',
               }}
             >
-              另存为新宠物
+              {t("另存为新宠物")}
             </button>
           )}
         </div>
@@ -2869,7 +2871,7 @@ export default function CutoutEditor({
           }}
         >
           <div
-            role="dialog" aria-modal="true" aria-label="API 设置"
+            role="dialog" aria-modal="true" aria-label={t("API 设置")}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: 'min(560px, 100%)',
@@ -2890,11 +2892,11 @@ export default function CutoutEditor({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 14.5, color: '#f8fafc' }}>
                 <KeyRound size={15} color="#ff844b" />
-                AI 图像重绘配置
+                {t("AI 图像重绘配置")}
               </span>
               <button
                 type="button"
-                title="关闭"
+                title={t("关闭")}
                 onClick={() => setShowApiConfig(false)}
                 style={{
                   border: '1px solid rgba(255,255,255,0.12)',
@@ -2913,26 +2915,26 @@ export default function CutoutEditor({
 
             <details className="provider-settings">
               <summary>
-                高级服务商配置
-                <span>{activeProviderPreset.label} · {modelInput.trim() || activeProviderPreset.defaultModel}</span>
-                <small>接收地址　{providerOrigin(baseUrlInput.trim() || activeProviderPreset.defaultBaseUrl)}</small>
+                {t("高级服务商配置")}
+                <span>{t(activeProviderPreset.label)} · {modelInput.trim() || activeProviderPreset.defaultModel}</span>
+                <small>{t("接收地址")}　{t(providerOrigin(baseUrlInput.trim() || activeProviderPreset.defaultBaseUrl))}</small>
               </summary>
-              <div className="provider-options" role="group" aria-label="选择服务商">
+              <div className="provider-options" role="group" aria-label={t("选择服务商")}>
                 {AI_PROVIDER_PRESETS.map(p => (
                   <button key={p.id} type="button" disabled={configBusy}
                     aria-pressed={providerInput === p.id} onClick={() => handleSelectProvider(p.id)}>
-                    {p.label}
-                    {p.badge && <small>{p.badge}</small>}
+                    {t(p.label)}
+                    {p.badge && <small>{t(p.badge)}</small>}
                   </button>
                 ))}
               </div>
-              <p>{activeProviderPreset.helperText}</p>
+              <p>{t(activeProviderPreset.helperText)}</p>
               <label>
-                生图模型 / 接入点 ID
+                {t("生图模型 / 接入点 ID")}
                 <input type="text" value={modelInput} disabled={configBusy}
                   onChange={e => setModelInput(e.target.value)} placeholder={activeProviderPreset.defaultModel} />
               </label>
-              <div className="model-options" role="group" aria-label="预设模型">
+              <div className="model-options" role="group" aria-label={t("预设模型")}>
                 {activeProviderPreset.modelPresets.map(model => (
                   <button key={model} type="button" disabled={configBusy}
                     aria-pressed={modelInput === model} onClick={() => setModelInput(model)}>
@@ -2941,54 +2943,54 @@ export default function CutoutEditor({
                 ))}
               </div>
               <label>
-                接口地址 (Base URL)
+                {t("接口地址 (Base URL)")}
                 <input type="text" value={baseUrlInput} disabled={configBusy}
                   onChange={e => setBaseUrlInput(e.target.value)} placeholder={activeProviderPreset.defaultBaseUrl} />
               </label>
             </details>
 
             <label className="provider-key">
-              API 密钥
-              <input type="password" aria-label="新的 API 密钥" autoComplete="new-password"
+              {t("API 密钥")}
+              <input type="password" aria-label={t("新的 API 密钥")} autoComplete="new-password"
                 spellCheck={false} disabled={configBusy} value={apiKeyInput}
                 onChange={e => setApiKeyInput(e.target.value)}
-                placeholder={aiCartoonSettings?.configured ? '已配置，输入新密钥可替换' : activeProviderPreset.keyPlaceholder} />
+                placeholder={aiCartoonSettings?.configured ? t('已配置，输入新密钥可替换') : t(activeProviderPreset.keyPlaceholder)} />
             </label>
             <div style={{ lineHeight: 1.6, color: '#cbd5e1' }}>
               <strong style={{ color: '#ffd3bd' }}>
-                {aiCartoonSettings?.sessionOnly ? '已配置 · 仅本次使用' :
-                  aiCartoonSettings?.configured ? '已配置 · 系统保护' : '未配置可用密钥'}
+                {aiCartoonSettings?.sessionOnly ? t('已配置 · 仅本次使用') :
+                  aiCartoonSettings?.configured ? t('已配置 · 系统保护') : t('未配置可用密钥')}
               </strong>
               {aiCartoonSettings?.savedKey === 'legacy' &&
-                <div>旧密钥尚未迁移，原存档仍含明文。下次启动会重试，也可替换或清除。</div>}
+                <div>{t("旧密钥尚未迁移，原存档仍含明文。下次启动会重试，也可替换或清除。")}</div>}
               {aiCartoonSettings?.savedKey === 'locked' &&
-                <div>无法解锁已保存的密钥。可临时使用其他密钥，原配置会保留。</div>}
-              {!aiCartoonSettings?.canProtect && <div>系统保护不可用，新增密钥只能在本次运行中使用。</div>}
-              <div>更换服务商或地址需重新输入密钥。「仅本次使用」不会更改已保存的配置。</div>
-              <div>确认重绘后会向上述地址发送照片，服务商可能收费。</div>
+                <div>{t("无法解锁已保存的密钥。可临时使用其他密钥，原配置会保留。")}</div>}
+              {!aiCartoonSettings?.canProtect && <div>{t("系统保护不可用，新增密钥只能在本次运行中使用。")}</div>}
+              <div>{t("更换服务商或地址需重新输入密钥。「仅本次使用」不会更改已保存的配置。")}</div>
+              <div>{t("确认重绘后会向上述地址发送照片，服务商可能收费。")}</div>
             </div>
 
             {configError && <div role="alert" style={{ color: '#fca5a5' }}>{configError}</div>}
             {configNotice && <div role="status" style={{ color: '#86efac' }}>{configNotice}</div>}
-            {confirmClear && <div role="alert">清除本次和本机保存的密钥？快照无法找回密钥。</div>}
+            {confirmClear && <div role="alert">{t("清除本次和本机保存的密钥？快照无法找回密钥。")}</div>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
               {confirmClear ? <>
-                <ModePill label="取消" active={false} disabled={configBusy} onClick={() => setConfirmClear(false)} />
-                <ModePill label="确认清除" active disabled={configBusy} onClick={() => void handleAiChange('clear')} />
+                <ModePill label={t("取消")} active={false} disabled={configBusy} onClick={() => setConfirmClear(false)} />
+                <ModePill label={t("确认清除")} active disabled={configBusy} onClick={() => void handleAiChange('clear')} />
               </> : <>
                 {aiCartoonSettings?.savedKey !== 'none' && (
-                  <ModePill label="清除密钥" active={false} disabled={configBusy} onClick={() => setConfirmClear(true)} />
+                  <ModePill label={t("清除密钥")} active={false} disabled={configBusy} onClick={() => setConfirmClear(true)} />
                 )}
                 {aiCartoonSettings?.sessionOnly && (
-                  <ModePill label="结束本次使用" active={false} disabled={configBusy}
+                  <ModePill label={t("结束本次使用")} active={false} disabled={configBusy}
                     onClick={() => void handleAiChange('end-session')} />
                 )}
-                <ModePill label="关闭" active={false} disabled={configBusy} onClick={() => setShowApiConfig(false)} />
-                <ModePill label="仅本次使用" active={!aiCartoonSettings?.canProtect}
+                <ModePill label={t("关闭")} active={false} disabled={configBusy} onClick={() => setShowApiConfig(false)} />
+                <ModePill label={t("仅本次使用")} active={!aiCartoonSettings?.canProtect}
                   disabled={configBusy || (!apiKeyInput.trim() && !aiCartoonSettings?.sessionOnly)}
                   onClick={() => void handleAiChange('session')} />
                 {aiCartoonSettings?.canProtect && (
-                  <ModePill label={aiCartoonSettings.savedKey !== 'none' && apiKeyInput.trim() ? '替换密钥' : '保存配置'}
+                  <ModePill label={aiCartoonSettings.savedKey !== 'none' && apiKeyInput.trim() ? t('替换密钥') : t('保存配置')}
                     active disabled={configBusy || (!apiKeyInput.trim() &&
                       (aiCartoonSettings.savedKey !== 'protected' || aiCartoonSettings.sessionOnly))}
                     onClick={() => void handleAiChange('save')} />

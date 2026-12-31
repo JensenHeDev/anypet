@@ -34,6 +34,7 @@ async function run() {
   const paths = { userData: tmp, appData: tmp, version };
   const store = new PetStore(paths);
   const [cat, mug] = store.loadState().pets;
+  store.updateSettings({ language: 'zh-CN' });
   store.updateSettings({ lastSeenVersion: version, reminders: [] });
   const dir = store.recoveryDirectory;
   const files = () => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).sort()

@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -32,13 +33,13 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function formatEta(total?: number, transferred?: number, speed?: number): string {
+function formatEta(t: ReturnType<typeof useI18n>['t'], total?: number, transferred?: number, speed?: number): string {
   if (!total || !transferred || !speed || speed <= 0 || transferred >= total) return '';
   const sec = Math.max(1, Math.round((total - transferred) / speed));
-  if (sec < 60) return `剩余约 ${sec} 秒`;
+  if (sec < 60) return t('剩余约 {0} 秒', sec);
   const min = Math.floor(sec / 60);
   const rem = sec % 60;
-  return `剩余约 ${min} 分 ${rem} 秒`;
+  return t('剩余约 {0} 分 {1} 秒', min, rem);
 }
 
 export default function UpdateModal({
@@ -49,6 +50,7 @@ export default function UpdateModal({
   onToggleAutoDownload,
   onClose,
 }: UpdateModalProps) {
+  const { t } = useI18n();
   const [useMirror, setUseMirror] = useState(Boolean(updateState.useMirror));
   const [silentInstall, setSilentInstall] = useState(true);
   const [devNotice, setDevNotice] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export default function UpdateModal({
     setDevNotice(null);
     const res = await window.anypet.installUpdate({ silent: silentInstall });
     if (res.devRevealed) {
-      setDevNotice('当前为开发运行模式，已为你打开下载好的安装包所在目录（打包安装版将直接覆盖升级并自动重启）。');
+      setDevNotice(t('当前为开发运行模式，已为你打开下载好的安装包所在目录（打包安装版将直接覆盖升级并自动重启）。'));
     }
   };
 
@@ -91,7 +93,7 @@ export default function UpdateModal({
   const dismissDisabled = updateState.stage === 'installing';
   const leftDisabled = prompt ? dismissDisabled : busy;
   const percent = Math.max(0, Math.min(100, updateState.percent ?? 0));
-  const etaText = formatEta(
+  const etaText = formatEta(t,
     updateState.totalBytes,
     updateState.transferredBytes,
     updateState.bytesPerSecond
@@ -101,7 +103,7 @@ export default function UpdateModal({
     <dialog
       ref={dialog}
       className="update-modal"
-      aria-label={prompt ? '新版本提醒' : '关于与更新'}
+      aria-label={prompt ? t('新版本提醒') : t('关于与更新')}
       onCancel={(e) => {
         e.preventDefault();
         if (!dismissDisabled) onClose();
@@ -137,12 +139,12 @@ export default function UpdateModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Download size={17} color="#ff844b" aria-hidden="true" />
             <span style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
-              {prompt ? '万物桌宠更新' : '关于与检查更新'}
+              {prompt ? t('万物桌宠更新') : t('关于与检查更新')}
             </span>
           </div>
           <button
             type="button"
-            aria-label="关闭更新窗口"
+            aria-label={t("关闭更新窗口")}
             disabled={dismissDisabled}
             onClick={onClose}
             style={{
@@ -209,10 +211,10 @@ export default function UpdateModal({
                 </div>
                 <div>
                   <div style={{ fontSize: 14.5, fontWeight: 800, color: '#f8fafc' }}>
-                    万物桌宠 AnyPet
+                    {t("万物桌宠 AnyPet")}
                   </div>
                   <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2, userSelect: 'text', cursor: 'text' }}>
-                    版本 v{updateState.currentVersion}
+                    {t("版本 v")}{updateState.currentVersion}
                   </div>
                 </div>
               </div>
@@ -237,7 +239,7 @@ export default function UpdateModal({
                 }}
               >
                 <RefreshCw size={13} />
-                检查更新
+                {t("检查更新")}
               </button>
             </div>
 
@@ -254,10 +256,10 @@ export default function UpdateModal({
             >
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ fontSize: 12.5, color: '#e2e8f0', fontWeight: 500 }}>
-                  自动下载更新
+                  {t("自动下载更新")}
                 </span>
                 <span
-                  title="开启后会在后台下载新版本，下载完成后通知你。点击「立即安装并重启」才会开始安装"
+                  title={t("开启后会在后台下载新版本，下载完成后通知你。点击「立即安装并重启」才会开始安装")}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -273,7 +275,7 @@ export default function UpdateModal({
                 type="button"
                 role="switch"
                 aria-checked={autoDownloadUpdate}
-                aria-label="自动下载更新"
+                aria-label={t("自动下载更新")}
                 onClick={() => onToggleAutoDownload(!autoDownloadUpdate)}
                 style={{
                   position: 'relative',
@@ -333,7 +335,7 @@ export default function UpdateModal({
                 }}
               >
                 <Globe size={13} />
-                项目主页
+                {t("项目主页")}
               </button>
               <button
                 type="button"
@@ -352,7 +354,7 @@ export default function UpdateModal({
                 }}
               >
                 <ExternalLink size={13} />
-                GitHub 发布页
+                {t("GitHub 发布页")}
               </button>
             </div>
           </div>}
@@ -371,10 +373,10 @@ export default function UpdateModal({
             >
               <RefreshCw size={24} color="#ff844b" />
               <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-                正在连接 GitHub 检查最新版本...
+                {t("正在连接 GitHub 检查最新版本...")}
               </div>
               <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                仓库：github.com/JensenHeDev/anypet
+                {t("仓库：github.com/JensenHeDev/anypet")}
               </div>
             </div>
           )}
@@ -394,7 +396,7 @@ export default function UpdateModal({
               <CheckCircle2 size={24} color="#86efac" style={{ flexShrink: 0 }} />
               <div>
                 <div style={{ fontSize: 14, fontWeight: 700, color: '#dcfce7' }}>
-                  当前已是最新版本（v{updateState.currentVersion}）
+                  {t('当前已是最新版本（v{0}）', updateState.currentVersion)}
                 </div>
                 {updateState.releaseNotes && (
                   <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, maxHeight: 150, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -426,11 +428,11 @@ export default function UpdateModal({
               >
                 <div>
                   <div style={{ fontSize: 14.5, fontWeight: 800, color: '#ffd3bd' }}>
-                    {updateState.stage === 'downloaded' ? '新版本已就绪' : '发现新版本'} v{updateState.latestVersion}
+                    {updateState.stage === 'downloaded' ? t('新版本已就绪') : t('发现新版本')} v{updateState.latestVersion}
                   </div>
                   <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 3 }}>
                     v{updateState.currentVersion} → v{updateState.latestVersion}
-                    {updateState.totalBytes ? ` · 安装包约 ${formatBytes(updateState.totalBytes)}` : ''}
+                    {updateState.totalBytes ? t(" · 安装包约 {0}", formatBytes(updateState.totalBytes)) : ''}
                   </div>
                 </div>
                 {updateState.releaseUrl && (
@@ -451,7 +453,7 @@ export default function UpdateModal({
                     }}
                   >
                     <ExternalLink size={12} />
-                    GitHub 官方发布页
+                    {t("GitHub 官方发布页")}
                   </button>
                 )}
               </div>
@@ -495,10 +497,10 @@ export default function UpdateModal({
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
                 <span role="status" style={{ fontWeight: 700, color: '#f8fafc' }}>
-                  {verifying ? '正在校验安装包 SHA-256…'
+                  {verifying ? t('正在校验安装包 SHA-256…')
                     : updateState.stage === 'downloaded'
-                    ? '安装包 SHA-256 校验通过'
-                    : `正在下载 ${updateState.assetName || '安装包'}...`}
+                    ? t('安装包 SHA-256 校验通过')
+                    : t("正在下载 {0}...", updateState.assetName || t('安装包'))}
                 </span>
                 <span style={{ fontWeight: 700, color: '#ffb18c' }}>
                   {percent.toFixed(1)}%
@@ -539,15 +541,15 @@ export default function UpdateModal({
                 }}
               >
                 <span>
-                  {verifying ? '正在与 GitHub 官方清单比对' :
+                  {verifying ? t('正在与 GitHub 官方清单比对') :
                     formatBytes(updateState.transferredBytes) + ' / ' + formatBytes(updateState.totalBytes)}
                 </span>
                 <span>
                   {verifying ? '' : updateState.stage === 'downloading' && updateState.bytesPerSecond
                     ? `${formatBytes(updateState.bytesPerSecond)}/s${etaText ? ` · ${etaText}` : ''}`
                     : updateState.stage === 'downloaded'
-                    ? '安装前会再次校验'
-                    : '正在连接下载节点...'}
+                    ? t('安装前会再次校验')
+                    : t('正在连接下载节点...')}
                 </span>
               </div>
             </div>
@@ -566,7 +568,7 @@ export default function UpdateModal({
                 textAlign: 'center',
               }}
             >
-              正在启动更新程序并重启万物桌宠，请稍候...
+              {t("正在启动更新程序并重启万物桌宠，请稍候...")}
             </div>
           )}
 
@@ -586,7 +588,7 @@ export default function UpdateModal({
               }}
             >
               <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span role="alert" style={{ userSelect: 'text', cursor: 'text' }}>{updateState.error}</span>
+              <span role="alert" style={{ userSelect: 'text', cursor: 'text' }}>{t(updateState.error)}</span>
             </div>
           )}
 
@@ -624,7 +626,7 @@ export default function UpdateModal({
                 onChange={(e) => setUseMirror(e.target.checked)}
                 style={{ accentColor: '#ff844b' }}
               />
-              使用国内加速镜像下载（直连 GitHub 较慢时建议勾选）
+              {t("使用国内加速镜像下载（直连 GitHub 较慢时建议勾选）")}
             </label>
           )}
 
@@ -645,7 +647,7 @@ export default function UpdateModal({
                 onChange={(e) => setSilentInstall(e.target.checked)}
                 style={{ accentColor: '#ff844b' }}
               />
-              静默覆盖安装并自动重启（保留衣柜、原照、成长记录和 API 配置）
+              {t("静默覆盖安装并自动重启（保留衣柜、原照、成长记录和 API 配置）")}
             </label>
           )}
         </div>
@@ -680,8 +682,8 @@ export default function UpdateModal({
               opacity: leftDisabled ? 0.5 : 1,
             }}
           >
-            {prompt ? (updateState.stage === 'downloading' ? '后台下载' : '稍后再说') :
-              <><RefreshCw size={13} />重新检查</>}
+            {prompt ? (updateState.stage === 'downloading' ? t('后台下载') : t('稍后再说')) :
+              <><RefreshCw size={13} />{t("重新检查")}</>}
           </button>
 
           <div style={{ display: 'flex', gap: 8 }}>
@@ -700,7 +702,7 @@ export default function UpdateModal({
                   cursor: 'pointer',
                 }}
               >
-                取消下载
+                {t("取消下载")}
               </button>
             )}
 
@@ -723,7 +725,7 @@ export default function UpdateModal({
                 }}
               >
                 <Download size={14} />
-                立即下载更新
+                {t("立即下载更新")}
               </button>
             )}
 
@@ -746,7 +748,7 @@ export default function UpdateModal({
                 }}
               >
                 {pending ? <RefreshCw size={14} /> : <Download size={14} />}
-                {pending ? '重试校验' : '重试下载'}
+                {pending ? t('重试校验') : t('重试下载')}
               </button>
             )}
 
@@ -770,7 +772,7 @@ export default function UpdateModal({
                 }}
               >
                 <Rocket size={14} />
-                立即安装并重启
+                {t("立即安装并重启")}
               </button>
             )}
           </div>
@@ -781,6 +783,7 @@ export default function UpdateModal({
 }
 
 function ReleaseHistory({ current, previous }: { current: string; previous?: string }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [since] = useState(previous);
   const unread = since && compareSemver(current, since) > 0 ? getReleasesSince(since, current) : [];
@@ -793,22 +796,22 @@ function ReleaseHistory({ current, previous }: { current: string; previous?: str
         }
         setExpanded(!expanded);
       }}>
-        <Sparkles size={14} aria-hidden /> 更新日志
-        {unread.length > 0 && <span>自 v{since} 以来 · {unread.length} 个版本</span>}
-        <span>{expanded ? '收起' : '展开'}</span>
+        <Sparkles size={14} aria-hidden /> {t("更新日志")}
+        {unread.length > 0 && <span>{t("自 v")}{since} {t("以来 ·")} {unread.length} {t("个版本")}</span>}
+        <span>{expanded ? t('收起') : t('展开')}</span>
       </button>
       <div id="release-list" hidden={!expanded}>
         {expanded && releases.map(release => <article key={release.version}>
           <header>
             <strong>v{release.version}</strong>
             <time>{release.date}</time>
-            <button type="button" aria-label={'打开 v' + release.version + ' 发布页'}
+            <button type="button" aria-label={t('打开 v') + release.version + t(' 发布页')}
               onClick={() => void window.anypet.openExternalUrl(getReleaseTagUrl(release.version))}>
-              详情 <ExternalLink size={12} aria-hidden />
+              {t("详情")} <ExternalLink size={12} aria-hidden />
             </button>
           </header>
           <ul>{release.items.map((item, index) =>
-            <li key={index}><span>{({ feat: '新增', improve: '改进', fix: '修复' })[item.type]}</span>{item.text}</li>)}</ul>
+            <li key={index}><span>{({ feat: t('新增'), improve: t('改进'), fix: t('修复') })[item.type]}</span>{t(item.text)}</li>)}</ul>
         </article>)}
       </div>
     </section>

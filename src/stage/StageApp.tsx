@@ -1,3 +1,5 @@
+import { DEFAULT_LANGUAGE, formatText } from '../shared/i18n';
+import { useI18n } from '../i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   Liveliness,
@@ -76,6 +78,7 @@ const LIVELINESS_OPTIONS: { value: Liveliness; label: string }[] = [
 ];
 
 export default function StageApp() {
+  const { t, setLanguage } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<JellyRenderer>(new JellyRenderer());
   const particlesRef = useRef<ParticleSystem>(new ParticleSystem());
@@ -102,6 +105,9 @@ export default function StageApp() {
   const editingRef = useRef(false);
   const [areaNotice, setAreaNotice] = useState('');
   const areaRef = useRef(resolveArea(workArea, workspace(window.innerWidth, window.innerHeight, 0), minimumArea([])));
+  // Long-lived frame and pointer handlers outlive the render that installed them.
+  const stageText = (source: string, ...args: (string | number)[]) =>
+    formatText(stateRef.current.settings.language ?? DEFAULT_LANGUAGE, source, ...args);
   const work = () => workspace(window.innerWidth, window.innerHeight, stateRef.current.settings.groundOffset);
   const minimum = () => minimumArea(stateRef.current.pets.filter(p => p.active && p.imageDataUrl)
     .map(p => rendererRef.current.getDisplaySize(p)));
@@ -111,7 +117,7 @@ export default function StageApp() {
     const area = resolveArea(stateRef.current.stageArea ?? workArea, space, minimum());
     const old = areaRef.current;
     areaRef.current = area;
-    if (area.expanded && !old.expanded) setAreaNotice('活动框太小，已临时扩大。可右键桌宠重新画框。');
+    if (area.expanded && !old.expanded) setAreaNotice(stageText('活动框太小，已临时扩大。可右键桌宠重新画框。'));
     if (!area.expanded && old.expanded) setAreaNotice('');
     return old.x !== area.x || old.y !== area.y || old.width !== area.width || old.height !== area.height;
   };
@@ -246,14 +252,14 @@ export default function StageApp() {
       if (!reduced) particlesRef.current.emitHeart(pet.x, pet.y - rendererRef.current.getDisplaySize(pet.profile).height);
     }
     if (settings.bubblesEnabled !== false) {
-      showBubbleForPet(first.profile.id, '一起接了' + partnershipMilestone + '局啦！', { bypassCooldown: true });
-      showBubbleForPet(second.profile.id, '好搭档，击个掌！', { bypassCooldown: true });
+      showBubbleForPet(first.profile.id, stageText('一起接了{0}局啦！', partnershipMilestone), { bypassCooldown: true });
+      showBubbleForPet(second.profile.id, stageText('好搭档，击个掌！'), { bypassCooldown: true });
     }
   };
 
   const reactTo = (pet: PetEntity, event: LifeEvent, speak: boolean | string = true, partner?: PetEntity) => {
     const before = pet.life.progress;
-    const response = pet.life.react(pet, event);
+    const response = pet.life.react(pet, event, Date.now(), stateRef.current.settings.language);
     if (!pet.profile.clonedFrom) {
       const predicted = pet.life.progress;
       const { mood, completion } = response;
@@ -269,7 +275,7 @@ export default function StageApp() {
           if (result?.games === partnershipMilestone) celebrateTogether(pet, partner);
           if (result?.games === undefined && !stateRef.current.focus &&
               !stateRef.current.settings.lockedClickThrough && entitiesRef.current.has(pet.profile.id)) {
-            setAreaNotice('本局未能计入伙伴记录，请检查本机存档。');
+            setAreaNotice(stageText('本局未能计入伙伴记录，请检查本机存档。'));
           }
         }
       });
@@ -330,7 +336,7 @@ export default function StageApp() {
     setIgnore(true);
     void window.anypet.setStageArea(area).catch(() => false).then(ok => {
       if (!ok && entitiesRef.current.size && !stateRef.current.settings.lockedClickThrough) {
-        setAreaNotice('未能切换活动区域，请稍后重试。');
+        setAreaNotice(stageText('未能切换活动区域，请稍后重试。'));
       }
     });
   };
@@ -352,9 +358,9 @@ export default function StageApp() {
     const { focus, settings } = stateRef.current;
     if (focus || editingRef.current || settings.lockedClickThrough || dragRef.current ||
         bubblesRef.current.some(b => b.tone === 'reminder' || b.tone === 'invitation')) {
-      return '桌面正忙，请稍后再试。';
+      return stageText('桌面正忙，请稍后再试。');
     }
-    if (toysRef.current.current) return '桌上已有玩具。请先右键收起玩具。';
+    if (toysRef.current.current) return stageText('桌上已有玩具。请先右键收起玩具。');
     // The menu may have been open across a state broadcast or an autonomous
     // interaction. Resolve both live entities again before reserving either.
     const first = entitiesRef.current.get(firstId);
@@ -365,7 +371,7 @@ export default function StageApp() {
         !toysRef.current.startCatch(first, partner, rendererRef.current.getDisplaySize(first.profile),
           width, height, settings.movementMode ?? 'roam', window.matchMedia('(prefers-reduced-motion: reduce)').matches,
           () => { void finishCatch().catch(() => null); })) {
-      return '请等两只主宠都空闲后再试。';
+      return stageText('请等两只主宠都空闲后再试。');
     }
     catchRef.current = window.anypet.beginCatch(firstId, partnerId).catch(() => null);
     invitationsRef.current?.cancel();
@@ -378,7 +384,7 @@ export default function StageApp() {
   const onToyPlay = (pet: PetEntity, kind: ToyKind, partner?: PetEntity) => {
     // Only the picker starts a two-pet game. ToyManager supplies a partner
     // exactly once, after the initiator catches the completed return.
-    reactTo(pet, kind, partner ? '传回来的球，我接住啦！' : true, partner);
+    reactTo(pet, kind, partner ? stageText('传回来的球，我接住啦！') : true, partner);
   };
 
   if (!invitationsRef.current) {
@@ -399,7 +405,7 @@ export default function StageApp() {
         }
         replaceBubbles([...bubblesRef.current, {
           id: 'invite-' + invitation.day, petId: invitation.petId, tone: 'invitation',
-          text: invitationText(invitation, personality(pet.profile)), invitation, expiresAt: invitation.expiresAt,
+          text: invitationText(invitation, personality(pet.profile), stateRef.current.settings.language), invitation, expiresAt: invitation.expiresAt,
         }]);
       },
       hide(offer) {
@@ -455,6 +461,7 @@ export default function StageApp() {
     const modeChanged = nextState.settings.movementMode !== stateRef.current.settings.movementMode;
     const areaChanged = JSON.stringify(nextState.stageArea) !== JSON.stringify(stateRef.current.stageArea);
     stateRef.current = nextState;
+    setLanguage(nextState.settings.language ?? 'zh-CN');
     setAppState(nextState);
     soundEffects.setEnabled(nextState.settings.soundEnabled);
 
@@ -1146,7 +1153,7 @@ export default function StageApp() {
               }
             }}
             onClick={offer ? undefined : () => dismissBubble(b.id)}
-            title={offer ? undefined : '点击关闭气泡'}
+            title={offer ? undefined : t('点击关闭气泡')}
             style={{
               position: 'fixed',
               left: 0,
@@ -1197,7 +1204,7 @@ export default function StageApp() {
                       pointerEvents: appState.settings.lockedClickThrough ? 'none' : 'auto',
                     }}
                   >
-                    {accept ? playAgain[offer.toy] : '先不了'}
+                    {accept ? t(playAgain[offer.toy]) : t('先不了')}
                   </button>
                 ))}
               </div>
@@ -1233,7 +1240,7 @@ export default function StageApp() {
             left: menu.x,
             top: menu.y,
             boxSizing: 'border-box',
-            width: 'min(260px, calc(100vw - 24px))',
+            width: appState.settings.language === 'en-US' ? 'min(316px, calc(100vw - 24px))' : 'min(260px, calc(100vw - 24px))',
             maxHeight: 'calc(100vh - 24px)',
             overflowY: 'auto',
             padding: 12,
@@ -1281,31 +1288,31 @@ export default function StageApp() {
 
           <FocusControls key={menuPet.id} />
           <div style={{ display: 'flex', justifyContent: 'space-between', color: '#e2e8f0', fontSize: 12 }}>
-            <strong>陪它玩</strong>
-            <span style={{ color: '#b4bfd2' }}>拖动玩具 · 右键收起</span>
+            <strong>{t("陪它玩")}</strong>
+            <span style={{ color: '#b4bfd2' }}>{t("拖动玩具 · 右键收起")}</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5, margin: '7px 0 9px' }}>
-            <MenuActionButton highlight label="弹力球" onClick={() => play(menuPet.id, 'ball')} />
-            <MenuActionButton highlight label="小零食" onClick={() => play(menuPet.id, 'food')} />
-            <MenuActionButton highlight label="纸箱" onClick={() => play(menuPet.id, 'box')} />
+            <MenuActionButton highlight label={t("弹力球")} onClick={() => play(menuPet.id, 'ball')} />
+            <MenuActionButton highlight label={t("小零食")} onClick={() => play(menuPet.id, 'food')} />
+            <MenuActionButton highlight label={t("纸箱")} onClick={() => play(menuPet.id, 'box')} />
           </div>
           {!menuPet.clonedFrom && <CatchPicker key={menuPet.id} ownerId={menuPet.id} pets={appState.pets} revision={catchRevision}
             start={id => startCatch(menuPet.id, id)} />}
           <MenuActionButton
-            label={`性格与档案 · ${traits[personality(menuPet)][0]} / ${moods[moodOf(entitiesRef.current.get(menuPet.id)?.life.progress)]}`}
+            label={t("性格与档案 · {0} / {1}", t(traits[personality(menuPet)][0]), t(moods[moodOf(entitiesRef.current.get(menuPet.id)?.life.progress)]))}
             onClick={() => { setMenu(null); void window.anypet.openProfile(menuPet.id); }}
           />
           {appState.stageArea && <>
-            <div style={{ marginTop: 10, fontSize: 12, color: '#e2e8f0' }}>活动区域 · 所有桌宠</div>
-            <div className="area-options" role="group" aria-label="活动区域">
-              <button aria-pressed={appState.stageArea.mode === 'work'} onClick={() => applyArea(workArea)}>全工作区</button>
-              <button aria-pressed={appState.stageArea.mode === 'bottom'} onClick={() => applyArea({ mode: 'bottom' })}>靠底栏</button>
-              <button aria-pressed={appState.stageArea.mode === 'custom'} onClick={openEditor}>自定义画框</button>
+            <div style={{ marginTop: 10, fontSize: 12, color: '#e2e8f0' }}>{t("活动区域 · 所有桌宠")}</div>
+            <div className="area-options" role="group" aria-label={t("活动区域")}>
+              <button aria-pressed={appState.stageArea.mode === 'work'} onClick={() => applyArea(workArea)}>{t("全工作区")}</button>
+              <button aria-pressed={appState.stageArea.mode === 'bottom'} onClick={() => applyArea({ mode: 'bottom' })}>{t("靠底栏")}</button>
+              <button aria-pressed={appState.stageArea.mode === 'custom'} onClick={openEditor}>{t("自定义画框")}</button>
             </div>
           </>}
           <div style={{ marginBottom: 10, marginTop: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#9ca3af', marginBottom: 4 }}>
-              <span>体型缩放</span>
+              <span>{t("体型缩放")}</span>
               <span>{Math.round(menuPet.scale * 100)}%</span>
             </div>
             <input
@@ -1322,7 +1329,7 @@ export default function StageApp() {
           </div>
 
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 12, color: '#9ca3af', marginBottom: 5 }}>活泼度</div>
+            <div style={{ fontSize: 12, color: '#9ca3af', marginBottom: 5 }}>{t("活泼度")}</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
               {LIVELINESS_OPTIONS.map((opt) => {
                 const selected = menuPet.liveliness === opt.value;
@@ -1340,7 +1347,7 @@ export default function StageApp() {
                       fontSize: 12,
                     }}
                   >
-                    {opt.label}
+                    {t(opt.label)}
                   </button>
                 );
               })}
@@ -1349,7 +1356,7 @@ export default function StageApp() {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8 }}>
             <MenuToggle
-              label="👀 点睛成精小眼睛"
+              label={t("👀 点睛成精小眼睛")}
               checked={menuPet.eyes.enabled}
               onClick={() =>
                 void window.anypet.patchPet(menuPet.id, {
@@ -1358,7 +1365,7 @@ export default function StageApp() {
               }
             />
             <MenuToggle
-              label="🏷️ 白色贴纸描边"
+              label={t("🏷️ 白色贴纸描边")}
               checked={menuPet.outlineEnabled}
               onClick={() =>
                 void window.anypet.patchPet(menuPet.id, {
@@ -1367,7 +1374,7 @@ export default function StageApp() {
               }
             />
             <MenuToggle
-              label="↔️ 走动自动转向"
+              label={t("↔️ 走动自动转向")}
               checked={menuPet.flipOnWalk}
               onClick={() =>
                 void window.anypet.patchPet(menuPet.id, {
@@ -1376,7 +1383,7 @@ export default function StageApp() {
               }
             />
             <MenuToggle
-              label="🧭 在活动区域内自由漫游"
+              label={t("🧭 在活动区域内自由漫游")}
               checked={(appState.settings.movementMode ?? 'roam') === 'roam'}
               onClick={() =>
                 void window.anypet.updateSettings({
@@ -1396,27 +1403,27 @@ export default function StageApp() {
                 color: '#e5e7eb', fontSize: 12.5,
               }}
             >
-              互动
-              <span aria-hidden="true" style={{ color: '#ffb18c' }}>{menu.interactionsOpen ? '收起' : '展开'}</span>
+              {t("互动")}
+              <span aria-hidden="true" style={{ color: '#ffb18c' }}>{menu.interactionsOpen ? t('收起') : t('展开')}</span>
             </button>
             {menu.interactionsOpen && (
-              <div ref={interactionsRef} role="group" aria-label="互动" style={{ display: 'grid', gap: 4, scrollMargin: 6 }}>
+              <div ref={interactionsRef} role="group" aria-label={t("互动")} style={{ display: 'grid', gap: 4, scrollMargin: 6 }}>
                 <MenuToggle
-                  label="抛掷时撞飞其他桌宠"
+                  label={t("抛掷时撞飞其他桌宠")}
                   checked={appState.settings.collisionsEnabled ?? true}
                   onClick={() => void window.anypet.updateSettings({
                     collisionsEnabled: !(appState.settings.collisionsEnabled ?? true),
                   })}
                 />
                 <MenuToggle
-                  label="主动问候与日常小动作"
+                  label={t("主动问候与日常小动作")}
                   checked={appState.settings.autonomousEnabled ?? true}
                   onClick={() => void window.anypet.updateSettings({
                     autonomousEnabled: !(appState.settings.autonomousEnabled ?? true),
                   })}
                 />
                 <MenuToggle
-                  label="桌宠自动打闹/贴贴"
+                  label={t("桌宠自动打闹/贴贴")}
                   checked={appState.settings.petInteractionsEnabled ?? true}
                   onClick={() =>
                     void window.anypet.updateSettings({
@@ -1426,7 +1433,7 @@ export default function StageApp() {
                 />
                 {hasMultiplePets && (
                   <MenuActionButton
-                    label="立刻偷袭其他桌宠"
+                    label={t("立刻偷袭其他桌宠")}
                     onClick={() => {
                       toysRef.current.clear();
                       interactionManagerRef.current.triggerManualAttack(
@@ -1445,28 +1452,28 @@ export default function StageApp() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
             <MenuActionButton
-              label="👯 克隆一只"
+              label={t("👯 克隆一只")}
               onClick={() => {
                 void window.anypet.duplicatePet(menuPet.id);
                 setMenu(null);
               }}
             />
             <MenuActionButton
-              label="🎨 编辑造型"
+              label={t("🎨 编辑造型")}
               onClick={() => {
                 void window.anypet.openStudio(menuPet.clonedFrom ?? menuPet.id);
                 setMenu(null);
               }}
             />
             <MenuActionButton
-              label={menuPet.clonedFrom ? '📥 收回分身' : '📥 收回衣柜'}
+              label={menuPet.clonedFrom ? t('📥 收回分身') : t('📥 收回衣柜')}
               onClick={() => {
                 void window.anypet.patchPet(menuPet.id, { active: false });
                 setMenu(null);
               }}
             />
             <MenuActionButton
-              label="✨ 造物工坊"
+              label={t("✨ 造物工坊")}
               highlight
               onClick={() => {
                 void window.anypet.openStudio();
@@ -1495,7 +1502,7 @@ export default function StageApp() {
                 fontWeight: 600,
               }}
             >
-              📥 一键收纳所有桌宠 (Ctrl+Alt+H)
+              {t("📥 一键收纳所有桌宠 (Ctrl+Alt+H)")}
             </button>
           )}
         </div>
@@ -1513,6 +1520,7 @@ function MenuToggle({
   checked: boolean;
   onClick: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <button
       type="button"
@@ -1535,7 +1543,7 @@ function MenuToggle({
     >
       <span>{label}</span>
       <span style={{ color: checked ? '#ff9f6e' : '#6b7280', fontWeight: 600 }}>
-        {checked ? '开' : '关'}
+        {checked ? t('开') : t('关')}
       </span>
     </button>
   );

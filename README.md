@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/assets/anypet-social-preview.png" alt="万物桌宠 AnyPet v1.8.1，番茄钟、提醒模板和衣柜批量管理" width="100%" />
+<img src="./docs/assets/anypet-social-preview.png" alt="万物桌宠 AnyPet Windows 源码版，支持简体中文与英文切换" width="100%" />
 
 <h1>万物桌宠 AnyPet</h1>
 
@@ -25,7 +25,7 @@
 
 <p>
   <strong>上传任意照片，秒变 2.5D 果冻物理桌面宠物</strong><br />
-  v1.8.1 · 番茄钟 · 提醒模板 · 衣柜批量管理 · 离线抠图
+  简体中文与英文 · 番茄钟 · 本机抠图 · 衣柜批量管理
 </p>
 
 <p>
@@ -41,6 +41,14 @@
 </div>
 
 ---
+
+## 切换中文和英文
+
+点击造物工坊顶栏的地球图标，在**设置 → 语言**中选择**简体中文**或 **English**。工坊、桌面舞台和托盘菜单立即切换，之后的系统通知也使用所选语言。退出再打开，选择仍然有效。
+
+首次创建衣柜时，英文系统默认使用英文，其他系统使用简体中文。旧存档没有语言设置时继续使用中文。宠物名、自定义台词、已保存的提醒和草稿名都会原样保留。新添加的提醒模板使用添加时的界面语言。
+
+本节介绍当前源码版。[已发布的 v1.8.1 安装包](./docs/releases/v1.8.1.md)早于语言切换功能，可按下方[源码构建说明](#方式二源码开发--本地构建)体验。
 
 ## v1.8.1 用桌宠安排专注和休息
 
@@ -131,7 +139,7 @@
 
 ### 1. 安装与运行
 
-#### 方式一：直接安装 Windows 安装包（推荐）
+#### 方式一：直接安装 Windows 安装包（中文界面）
 **[下载 v1.8.1 Windows x64 安装包](https://github.com/JensenHeDev/anypet/releases/download/v1.8.1/AnyPet-Setup-1.8.1.exe)** · [SHA256SUMS.txt](https://github.com/JensenHeDev/anypet/releases/download/v1.8.1/SHA256SUMS.txt) · [技术文档](./docs/README.md)。从 v1.4.0 或更早版本升级时，请按[手动核对步骤](./docs/releases/v1.8.1.md)检查安装包。安装包未签名，建议先退出并备份存档。
 
 从 v1.4.1 起，应用内直连和镜像下载都会在下载结束、复用缓存和安装前核对 GitHub 官方 SHA-256 清单。清单暂时不可用时保留下载，联网后选择「重试校验」。文件不符时请重新下载。
@@ -159,7 +167,7 @@ npm start
 npm run dist
 ```
 
-安装依赖后，也可以双击 `启动万物桌宠.bat` 或 `start-anypet.bat`。这两个脚本会复用已有的构建文件。拉取新代码后请先运行 `npm run build`。
+拉取新代码后运行 `npm start`，重新构建并启动当前源码。
 
 ### 2. 制作自己的桌宠（造物工坊）
 1. 双击系统托盘图标，或右键任意桌宠点击 **✨ 造物工坊** 打开管理与编辑窗口。
@@ -202,7 +210,7 @@ npm run dist
 ```
 
 ### 5. 发布 Windows 正式版
-在干净检出执行 `npm ci`、`npm test` 和 `npm run test:desktop`。桌面测试设置环境变量 `ANYPET_DOC_SHOTS=1` 可生成带版本号的档案和菜单截图，再运行 `npm run docs:render` 生成双语头图与海报。同步锁文件、内置更新日志、双语说明与计划标签。
+在干净检出执行 `npm ci`、`npm test` 和 `npm run test:desktop`。桌面测试设置环境变量 `ANYPET_DOC_SHOTS=1` 可生成中英文档案和菜单截图，设为 `en` 时只更新英文截图。再运行 `npm run docs:render` 生成双语头图与海报。同步锁文件、内置更新日志、双语说明与计划标签。
 
 `npm run dist` 检查渲染端类型和版本信息，构建 x64 应用，在 `release/v<版本>/` 生成安装包、对应的 `.exe.blockmap` 和 `SHA256SUMS.txt`。可用 `npm run release:verify` 再次核对。这些命令只做本地构建与验证。获准上传到可公开读取的测试版后，运行 `npm run release:readback -- v1.8.1`，从官方发布页回读三个文件与本地候选包核对。确认 Windows 升级和旧客户端测试通过后再设为 Latest。
 

@@ -30,11 +30,12 @@ import type {
 } from '../src/shared/types';
 import { registerWindowIpc } from './windowIpc';
 import { chooseDisplay, StageLayout, stageBounds } from './stageLayout';
-import { PetStore } from './petStore';
+import { PetStore, systemLanguage } from './petStore';
 import { StoreError } from './storeFiles';
 import { handleRecovery } from './recovery';
 import { UpdateService } from './updateService';
 import { updatePromptDue } from '../src/shared/updatePrompt';
+import { formatText, translateText, type AppLanguage } from '../src/shared/i18n';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -87,6 +88,15 @@ function broadcastUpdateState(state: UpdateStatePayload): void {
 
 const updateService = new UpdateService(isDev, broadcastUpdateState);
 
+function appLanguage(): AppLanguage {
+  if (!runtimeReady || petStore.recovering) return systemLanguage();
+  return petStore.loadState().settings.language === 'en-US' ? 'en-US' : 'zh-CN';
+}
+
+function uiText(value: string): string {
+  return translateText(value, appLanguage());
+}
+
 function notifyUpdate(state: UpdateStatePayload): void {
   const version = state.latestVersion;
   if (!version || isQuitting || petStore.recovering || !Notification.isSupported()) return;
@@ -98,8 +108,8 @@ function notifyUpdate(state: UpdateStatePayload): void {
 
   try {
     const n = new Notification({
-      title: ready ? `万物桌宠 AnyPet v${version} 已就绪` : `万物桌宠 AnyPet 发现新版本 v${version}`,
-      body: ready ? '安装包已通过校验，点击查看并安装更新。' : '点击查看更新内容和安装选项。',
+      title: uiText(ready ? `万物桌宠 AnyPet v${version} 已就绪` : `万物桌宠 AnyPet 发现新版本 v${version}`),
+      body: uiText(ready ? '安装包已通过校验，点击查看并安装更新。' : '点击查看更新内容和安装选项。'),
       icon: createTrayIcon(),
     });
     n.on('click', () => openStudioWindow(undefined, 'update'));
@@ -152,9 +162,9 @@ function toggleStowOrRestoreAll(expectedActive?: boolean): void {
 
 function getViewUrl(view: 'stage' | 'studio' | 'recovery'): string {
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
-    return `${process.env.VITE_DEV_SERVER_URL}?view=${view}`;
+    return `${process.env.VITE_DEV_SERVER_URL}?view=${view}&lang=${appLanguage()}`;
   }
-  return `app://bundle/index.html?view=${view}`;
+  return `app://bundle/index.html?view=${view}&lang=${appLanguage()}`;
 }
 
 function registerAppProtocol(): void {
@@ -285,26 +295,26 @@ function screenMenu(active: boolean): Electron.MenuItemConstructorOptions[] {
   const offline = fixed && !displays.some(d => d.id === layout.choice?.displayId);
   const release = fixed ? '（解除固定）' : '';
   return [
-    { label: '移到光标所在屏' + release, click: () => selectStageScreen(getActiveDisplay().id, false) },
+    { label: uiText('移到光标所在屏' + release), click: () => selectStageScreen(getActiveDisplay().id, false) },
     {
-      label: '固定到指定屏' + (offline ? '（已断开，暂用主屏）' : ''),
+      label: uiText('固定到指定屏' + (offline ? '（已断开，暂用主屏）' : '')),
       submenu: [
-        ...(offline ? [{ label: '已固定的屏幕未连接', type: 'radio' as const, checked: true, enabled: false }] : []),
-        { label: '不固定', type: 'radio', checked: !fixed,
+        ...(offline ? [{ label: uiText('已固定的屏幕未连接'), type: 'radio' as const, checked: true, enabled: false }] : []),
+        { label: uiText('不固定'), type: 'radio', checked: !fixed,
           click: () => selectStageScreen(stageDisplay?.id ?? primary.id, false) },
         ...displays.map((d, i): Electron.MenuItemConstructorOptions => ({
-          label: [`屏幕 ${i + 1}`, d.id === primary.id ? '主屏' : '', d.label?.replace(/&/g, '&&'),
+          label: [formatText(appLanguage(), '屏幕 {0}', i + 1), d.id === primary.id ? uiText('主屏') : '', d.label?.replace(/&/g, '&&'),
             `${d.bounds.width} × ${d.bounds.height} · ${Math.round(d.scaleFactor * 100)}%`,
-            d.id === stageDisplay?.id ? '当前舞台' : ''].filter(Boolean).join(' · '),
+            d.id === stageDisplay?.id ? uiText('当前舞台') : ''].filter(Boolean).join(' · '),
           type: 'radio', checked: fixed && d.id === layout.choice?.displayId,
           enabled: d.workArea.width > 0 && d.workArea.height > 0,
           click: () => selectStageScreen(d.id, true),
         })),
       ],
     },
-    { label: '召回到当前屏' + release, enabled: active,
+    { label: uiText('召回到当前屏' + release), enabled: active,
       click: () => selectStageScreen(getActiveDisplay().id, false, true) },
-    ...(layout.unsaved ? [{ label: '屏幕、活动区域与位置暂未保存', enabled: false }] : []),
+    ...(layout.unsaved ? [{ label: uiText('屏幕、活动区域与位置暂未保存'), enabled: false }] : []),
   ];
 }
 
@@ -378,7 +388,7 @@ function openStudioWindow(editPetId?: string, openModal?: StudioModalTarget): vo
     minWidth: 920,
     minHeight: 640,
     show: false,
-    title: '万物桌宠 AnyPet — 造物工坊',
+    title: uiText('万物桌宠 AnyPet — 造物工坊'),
     backgroundColor: '#111319',
     autoHideMenuBar: true,
     icon: createTrayIcon(),
@@ -435,9 +445,9 @@ function rebuildTrayMenu(): void {
   const focus = windowIpc.focus;
   const timer = windowIpc.timer;
   const plan = timer?.pomodoro;
-  const until = timer && new Date(timer.endsAt).toLocaleTimeString('zh-CN', {
+  const until = timer ? new Date(timer.endsAt).toLocaleTimeString(appLanguage(), {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  });
+  }) : '';
   const mainCount = pets.filter((p) => !p.clonedFrom && p.imageDataUrl).length;
   const updateState = updateService.getState();
   const hasNewUpdate =
@@ -446,11 +456,11 @@ function rebuildTrayMenu(): void {
 
   const menu = Menu.buildFromTemplate([
     {
-      label: '✨ 打开造物工坊（上传照片变桌宠）',
+      label: uiText('✨ 打开造物工坊（上传照片变桌宠）'),
       click: () => openStudioWindow(),
     },
     {
-      label: '🐾 召唤桌宠归位',
+      label: uiText('🐾 召唤桌宠归位'),
       enabled: activeCount > 0 && !focus,
       click: () => {
         if (canSummon()) stageWin?.webContents.send('stage:summon');
@@ -458,10 +468,10 @@ function rebuildTrayMenu(): void {
     },
     ...screenMenu(activeCount > 0 && !focus),
     {
-      label: '活动区域',
+      label: uiText('活动区域'),
       submenu: [
         ...(['work', 'bottom'] as const).map(mode => ({
-          label: mode === 'work' ? '全工作区' : '靠底栏',
+          label: uiText(mode === 'work' ? '全工作区' : '靠底栏'),
           type: 'radio' as const, checked: layout.area.mode === mode,
           click: () => {
             if (petStore.recovering) return;
@@ -470,7 +480,7 @@ function rebuildTrayMenu(): void {
           },
         })),
         {
-          label: '自定义画框…', type: 'radio', checked: layout.area.mode === 'custom',
+          label: uiText('自定义画框…'), type: 'radio', checked: layout.area.mode === 'custom',
           enabled: activeCount > 0 && !settings.lockedClickThrough && !focus,
           click: () => {
             if (petStore.recovering || windowIpc.focus || !stageWin || stageWin.isDestroyed()) return;
@@ -484,21 +494,23 @@ function rebuildTrayMenu(): void {
       ],
     },
     {
-      label:
+      label: uiText(
         activeCount > 0
           ? '📥 一键收纳所有桌宠 (Ctrl+Alt+H)'
-          : '🐾 恢复上次桌宠 (Ctrl+Alt+H)',
+          : '🐾 恢复上次桌宠 (Ctrl+Alt+H)'),
       enabled: activeCount > 0 || mainCount > 0,
       click: () => toggleStowOrRestoreAll(activeCount > 0),
     },
     { type: 'separator' },
     ...(timer ? [{
-      label: plan ? `结束番茄钟（${plan.round}/${plan.rounds} · ${focus ? '专注' : '休息'}到 ${until}）`
-        : `提前结束专注（到 ${until}${timer.muted ? ' · 本次静音' : ''}）`,
+      label: plan
+        ? formatText(appLanguage(), '结束番茄钟（{0}/{1} · {2}到 {3}）', plan.round, plan.rounds,
+          uiText(focus ? '专注' : '休息'), until)
+        : formatText(appLanguage(), '提前结束专注（到 {0}{1}）', until, timer.muted ? uiText(' · 本次静音') : ''),
       click: () => windowIpc.endFocus(timer),
     }] : []),
     {
-      label: '🔒 专注防误触模式（半透明穿透）',
+      label: uiText('🔒 专注防误触模式（半透明穿透）'),
       type: 'checkbox',
       checked: settings.lockedClickThrough,
       click: (item) => {
@@ -507,7 +519,7 @@ function rebuildTrayMenu(): void {
       },
     },
     {
-      label: '🔊 Q弹互动音效',
+      label: uiText('🔊 Q弹互动音效'),
       type: 'checkbox',
       checked: settings.soundEnabled,
       click: (item) => {
@@ -516,7 +528,7 @@ function rebuildTrayMenu(): void {
       },
     },
     {
-      label: '⚔️ 桌宠自动互动（打闹/贴贴）',
+      label: uiText('⚔️ 桌宠自动互动（打闹/贴贴）'),
       type: 'checkbox',
       checked: settings.petInteractionsEnabled ?? true,
       click: (item) => {
@@ -525,7 +537,7 @@ function rebuildTrayMenu(): void {
       },
     },
     {
-      label: '💬 桌宠互动对话气泡',
+      label: uiText('💬 桌宠互动对话气泡'),
       type: 'checkbox',
       checked: settings.bubblesEnabled ?? true,
       click: (item) => {
@@ -534,7 +546,7 @@ function rebuildTrayMenu(): void {
       },
     },
     {
-      label: '🚀 开机自动启动',
+      label: uiText('🚀 开机自动启动'),
       type: 'checkbox',
       checked: settings.autoLaunch ?? false,
       click: (item) => {
@@ -545,38 +557,39 @@ function rebuildTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: '🔔 番茄钟与自定义提醒...',
+      label: uiText('🔔 番茄钟与自定义提醒...'),
       click: () => openStudioWindow(undefined, 'reminders'),
     },
     {
-      label: '📖 使用指南',
+      label: uiText('📖 使用指南'),
       click: () => openStudioWindow(undefined, 'guide'),
     },
     {
-      label:
+      label: uiText(
         updateState.stage === 'downloaded' && updateState.latestVersion
           ? `🚀 新版本 v${updateState.latestVersion} 已下载（点击安装）`
           : hasNewUpdate
           ? `🆕 发现新版本 v${updateState.latestVersion}`
-          : `🔄 检查更新 (v${app.getVersion()})`,
+          : `🔄 检查更新 (v${app.getVersion()})`),
       click: () => openStudioWindow(undefined, 'update'),
     },
     { type: 'separator' },
     {
-      label: '❌ 退出万物桌宠',
+      label: uiText('❌ 退出万物桌宠'),
       click: () => {
         isQuitting = true;
         app.quit();
       },
     },
   ]);
+  tray.setToolTip(uiText('万物桌宠 AnyPet'));
   tray.setContextMenu(menu);
 }
 
 function setupTray(): void {
   try {
     tray = new Tray(createTrayIcon());
-    tray.setToolTip('万物桌宠 AnyPet');
+    tray.setToolTip(uiText('万物桌宠 AnyPet'));
     tray.on('double-click', () => openStudioWindow());
     rebuildTrayMenu();
   } catch (err) {
@@ -588,7 +601,7 @@ function notifyReminder(text: string) {
   if (!Notification.isSupported()) return;
   try {
     const notification = new Notification({
-      title: '万物桌宠 AnyPet 提醒', body: text, icon: createTrayIcon(),
+      title: uiText('万物桌宠 AnyPet 提醒'), body: text, icon: createTrayIcon(),
     });
     notification.on('click', () => {
       if (canSummon()) stageWin?.webContents.send('stage:summon');
@@ -856,8 +869,8 @@ app.whenReady().then(() => {
         windowIpc?.pauseSchedule();
         stageWin?.hide();
         tray?.setContextMenu(Menu.buildFromTemplate([
-          { label: '返回存档恢复', click: () => openStudioWindow() },
-          { label: '退出万物桌宠', click: () => app.quit() },
+          { label: uiText('返回存档恢复'), click: () => openStudioWindow() },
+          { label: uiText('退出万物桌宠'), click: () => app.quit() },
         ]));
       },
       openFolder: dir => shell.openPath(dir),

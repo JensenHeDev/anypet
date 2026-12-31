@@ -177,3 +177,11 @@
 .alignment-controls .alignment-overlay { cursor: pointer; min-height: 44px; border-top: 1px solid #ffffff17; }
 .pose-alignment footer button:first-child { margin-right: auto; }
 .pose-alignment section p { margin: 16px 0 0; }
+
+.companion.app-settings section { display: grid; gap: 16px; }
+.app-settings header, .app-settings footer { padding: 0 0 12px; }
+.app-settings footer { padding: 12px 0 0; justify-content: flex-end; }
+.app-settings button { min-height: 36px; justify-content: center; }
+.app-settings button:focus-visible, .app-settings input:focus-visible { outline: 2px solid #ffb18c; outline-offset: 3px; }
+.app-settings .settings-grid label { min-height: 32px; cursor: pointer; }
+.app-settings input { width: 18px; height: 18px; accent-color: #ff915c; }

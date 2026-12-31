@@ -12,6 +12,7 @@ import {
   PetReminderRule,
   RecoveryInfo,
 } from '../src/shared/types';
+import { DEFAULT_LANGUAGE, formatText, languageForLocale, translateText, isAppLanguage, type AppLanguage } from '../src/shared/i18n';
 import {
   activities, moods, normalizeProgress, personality, record, withMood,
   type Activity, type Progress, type StageReaction,
@@ -49,7 +50,16 @@ function resolveRecipients(rules: PetReminderRule[], pets: PetProfile[]) {
   });
 }
 
+export function systemLanguage(): AppLanguage {
+  try {
+    return languageForLocale(app.getLocale());
+  } catch {
+    return DEFAULT_LANGUAGE;
+  }
+}
+
 const DEFAULT_SETTINGS: GlobalSettings = {
+  language: DEFAULT_LANGUAGE,
   lockedClickThrough: false,
   soundEnabled: true,
   groundOffset: 0,
@@ -479,9 +489,10 @@ export class PetStore {
       const { state, index } = openDirectory(this.baseDir, this.legacyDir, (dir, firstRun) => {
         if (dir === this.baseDir) this.openedCurrentDirectory = true;
         if (firstRun) {
+          const language = systemLanguage();
           const initial = {
-            pets: createStarterPets(),
-            settings: { ...DEFAULT_SETTINGS, reminders: [], lastSeenVersion: this.version },
+            pets: createStarterPets().map(pet => ({ ...pet, name: translateText(pet.name, language) })),
+            settings: { ...DEFAULT_SETTINGS, language, reminders: [], lastSeenVersion: this.version },
           };
           return { state: initial, index: commitWardrobe(dir, initial, this.version, this.verified, this.memory) };
         }
@@ -564,6 +575,7 @@ export class PetStore {
       settings: {
         ...DEFAULT_SETTINGS,
         ...settings,
+        language: isAppLanguage(raw.settings?.language) ? raw.settings.language : DEFAULT_LANGUAGE,
         bubblesEnabled: raw.settings?.bubblesEnabled ?? true,
         autoLaunch: raw.settings?.autoLaunch ?? false,
         lastStowedPetIds: Array.isArray(raw.settings?.lastStowedPetIds)
@@ -684,7 +696,7 @@ export class PetStore {
     const cloned: PetProfile = {
       ...source,
       id: clonedId,
-      name: `${baseName} 分身`,
+      name: formatText(current.settings.language ?? DEFAULT_LANGUAGE, '{0} 分身', baseName),
       active: true,
       createdAt: Date.now(),
       clonedFrom: root.id,
@@ -734,6 +746,7 @@ export class PetStore {
   public updateSettings(partial: Partial<GlobalSettings>): AppStatePayload {
     const current = this.loadState();
     if ('aiCartoon' in partial) throw new Error('请通过 API 设置修改配置');
+    if ('language' in partial && !isAppLanguage(partial.language)) throw new Error('语言设置无效。');
     const settings = { ...current.settings, ...partial };
     if ('reminders' in partial) {
       const rules = partial.reminders;

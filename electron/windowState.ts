@@ -5,7 +5,7 @@ import { thumbnail } from './petImages';
 
 function stageSettings({ settings: s }: AppStatePayload) {
   return {
-    ...fields(s, ['lockedClickThrough', 'soundEnabled', 'groundOffset', 'petInteractionsEnabled',
+    ...fields(s, ['language', 'lockedClickThrough', 'soundEnabled', 'groundOffset', 'petInteractionsEnabled',
       'autonomousEnabled', 'collisionsEnabled', 'movementMode', 'bubblesEnabled']),
   };
 }

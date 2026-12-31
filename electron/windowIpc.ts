@@ -1,3 +1,4 @@
+import { DEFAULT_LANGUAGE, formatText, translateText } from '../src/shared/i18n';
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import path from 'node:path';
 import type { AiChange, CartoonizeRequest, MemoryResult, PackPreviewResult, PackSelection, PetPackActionResult, StageBubblePayload } from '../src/shared/types';
@@ -120,6 +121,8 @@ export function registerWindowIpc(
     }
     if (!state.pets.some(p => p.active && p.imageDataUrl)) startup = undefined;
     if (!bubble || screenLocked) return;
+    // Scheduled user messages must pass through verbatim.
+    if (bubble.focusComplete) bubble.text = translateText(bubble.text, state.settings.language ?? DEFAULT_LANGUAGE);
     store.invitations.cancel();
     if (stageWin && !stageWin.isDestroyed() && stageWin === readyStage) {
       stageWin.webContents.send('stage:bubble', bubble);
@@ -376,8 +379,8 @@ export function registerWindowIpc(
     const request = picker;
     try {
       const selected = await openDialog(studioWin, {
-        title: '预览 AnyPet 宠物分享包', properties: ['openFile'],
-        filters: [{ name: 'AnyPet 宠物分享包', extensions: ['anypet'] }],
+        title: translateText('预览 AnyPet 宠物分享包', store.loadState().settings.language ?? DEFAULT_LANGUAGE), properties: ['openFile'],
+        filters: [{ name: translateText('AnyPet 宠物分享包', host().store.loadState().settings.language ?? DEFAULT_LANGUAGE), extensions: ['anypet'] }],
       });
       if (request !== picker || selected.canceled || !selected.filePaths[0] ||
           studio(event).store !== store || store.recovering) return { ok: false, canceled: true };
@@ -425,9 +428,9 @@ export function registerWindowIpc(
       }
       const safeName = (target.name || 'anypet').replace(/[<>:"/\\|?*]/g, '_');
       const saveOptions: Electron.SaveDialogOptions = {
-        title: `导出宠物包 — ${target.name}`,
+        title: formatText(petStore.loadState().settings.language ?? DEFAULT_LANGUAGE, '导出宠物包 — {0}', target.name),
         defaultPath: path.join(app.getPath('desktop'), `${safeName}.anypet`),
-        filters: [{ name: 'AnyPet 宠物分享包', extensions: ['anypet'] }],
+        filters: [{ name: translateText('AnyPet 宠物分享包', host().store.loadState().settings.language ?? DEFAULT_LANGUAGE), extensions: ['anypet'] }],
       };
       const res = await saveDialog(studioWin, saveOptions);
       if (res.canceled || !res.filePath) {

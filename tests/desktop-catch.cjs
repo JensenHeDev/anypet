@@ -27,6 +27,7 @@ async function run() {
   const paths = { appData: tmp, userData: tmp, version };
   const store = new PetStore(paths);
   const [a, b] = store.loadState().pets;
+  store.updateSettings({ language: 'zh-CN' });
   const { clonedId } = store.duplicatePet(a.id);
   assert.ok(clonedId);
   store.updateSettings({ movementMode: 'ground', petInteractionsEnabled: false, autonomousEnabled: false,

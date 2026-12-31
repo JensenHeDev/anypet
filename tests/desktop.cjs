@@ -74,6 +74,7 @@ async function smoke() {
 
   let store = new PetStore();
   const [cat, other] = store.loadState().pets;
+  store.updateSettings({ language: 'zh-CN' });
   store.patchPet(other.id, { active: false });
   store.patchPet(cat.id, { originalImageDataUrl, liveliness: 'calm' });
   store.updateSettings({ lastSeenVersion: currentVersion, reminders: [], soundEnabled: false, movementMode: 'ground',
@@ -184,13 +185,16 @@ async function smoke() {
   });
   const frames = web => evaluate(web, () => ({ ...window.probe }));
   const shot = async (web, name) => {
-    if (process.env.ANYPET_DOC_SHOTS && ['memory', 'menu'].includes(name)) {
-      const selector = name === 'memory' ? 'dialog[open]' : '[data-pet-menu]';
+    const english = name.endsWith('-en');
+    const kind = name.replace(/-en$/, '');
+    const capture = process.env.ANYPET_DOC_SHOTS;
+    if (capture && (capture !== 'en' || english) && ['memory', 'menu'].includes(kind)) {
+      const selector = kind === 'memory' ? 'dialog[open]' : '[data-pet-menu]';
       const bounds = await web.executeJavaScript(
         "document.querySelector('" + selector + "').getBoundingClientRect().toJSON()");
       const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, Math.round(bounds[k])]));
       const frame = await web.capturePage(rect);
-      const filename = 'v' + currentVersion + '-' + (name === 'memory' ? 'profile' : 'play') + '.png';
+      const filename = 'v' + currentVersion + '-' + (kind === 'memory' ? 'profile' : 'play') + (english ? '-en' : '') + '.png';
       fs.writeFileSync(path.join(project, 'docs', 'assets', filename), frame.toPNG());
     }
     if (process.env.ANYPET_TEST_SHOTS) {
@@ -404,6 +408,48 @@ async function smoke() {
   await delay(250);
   await verifyLayout(stage, '[data-pet-menu]');
   await shot(stage, 'menu');
+
+  // Exercise the live language switch without reopening either window or consuming a second startup state.
+  const changeLanguage = async language => {
+    await evaluate(studio, () => document.querySelector('[data-action=settings]').click());
+    await until(() => evaluate(studio, () => !!document.querySelector('dialog.app-settings[open]')), 'settings');
+    await studio.executeJavaScript('document.querySelector(' + JSON.stringify('button[lang="' + language + '"]') + ').click()');
+    for (const web of [studio, stage]) {
+      await until(async () => (await evaluate(web, () => document.documentElement.lang)) === language, 'live language');
+    }
+    await until(() => evaluate(studio, () => !!document.querySelector('dialog.app-settings button[aria-pressed=true]:enabled')), 'saved language');
+    await verifyLayout(studio, 'dialog.app-settings');
+    assert.equal(store.loadState().settings.language, language);
+    const savedState = path.join(app.getPath('userData'), 'anypet-data', 'state.json');
+    assert.equal(JSON.parse(fs.readFileSync(savedState, 'utf8')).settings.language, language);
+    await evaluate(studio, () => document.querySelector('dialog.app-settings footer button').click());
+  };
+  await changeLanguage('en-US');
+  await until(() => evaluate(stage, () => !!document.querySelector('[data-pet-menu]')?.querySelector('[aria-label="Focus with me"]')), 'English menu');
+  await delay(150);
+  await verifyLayout(stage, '[data-pet-menu]');
+  await shot(stage, 'menu-en');
+  assert.ok(await evaluate(studio, () => document.querySelector('[data-action=settings]').title === 'Settings'));
+  await evaluate(studio, () => document.querySelector('[data-tab=workshop]').click());
+  await until(() => evaluate(studio, () => document.body.innerText.includes('Upload photo')), 'English Studio');
+  await shot(studio, 'studio-en');
+  await evaluate(studio, () => document.querySelector('[data-action=reminders]').click());
+  await until(() => evaluate(studio, () => !!document.querySelector('[aria-label="Pomodoro & reminders"]')), 'English reminders');
+  await verifyLayout(studio, '[aria-label="Pomodoro & reminders"]');
+  assert.ok(await evaluate(studio, () => document.querySelector('select[aria-label="Add from template"]').textContent.includes('Lunch')));
+  await evaluate(studio, () => {
+    const select = document.querySelector('select[aria-label="Add from template"]');
+    select.value = 'rem-lunch';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await until(() => evaluate(studio, () => document.querySelector('[aria-label="Message"]')?.value ===
+    '🍚 Lunch time! Remember to eat.'), 'English reminder template');
+  await evaluate(studio, () => document.querySelector('[aria-label="Close reminders"]').click());
+  await evaluate(studio, () => document.querySelector('[data-tab=wardrobe]').click());
+  await until(() => evaluate(studio, () => document.body.innerText.includes('Batch manage')), 'English Wardrobe');
+  await changeLanguage('zh-CN');
+  await until(() => evaluate(stage, () => !!document.querySelector('[data-pet-menu]')?.querySelector('[aria-label="陪我专注"]')), 'Chinese menu');
+  console.log('PASS live English Studio, reminders, Wardrobe, stage, saved language and Chinese switch back');
   assert.ok(await evaluate(stage, () => !document.querySelector('[role=group][aria-label="互动"]')));
   await click(stage, '互动');
   assert.ok(await evaluate(stage, () => {
@@ -1828,6 +1874,16 @@ async function smoke() {
       .map(el => el.textContent)), ['今天第一次躲进纸箱', '昨天接球 3 次']);
     await verifyLayout(profile, 'dialog[open]');
     await shot(profile, 'memory');
+    broadcast(store.updateSettings({ language: 'en-US' }));
+    await until(async () => (await panel()).includes('First time in the box'), 'English profile');
+    assert.deepEqual(await evaluate(profile, () => [...document.querySelectorAll('[aria-label="Recent memories"] li')]
+      .map(el => [...el.children].map(child => child.textContent))),
+      [['Today', 'First time in the box'], ['Yesterday', 'Catch × 3']]);
+    await verifyLayout(profile, 'dialog[open]');
+    await delay(150);
+    await shot(profile, 'memory-en');
+    broadcast(store.updateSettings({ language: 'zh-CN' }));
+    await until(async () => (await panel()).includes('第一次躲进纸箱'), 'restore Chinese profile');
     await click(profile, '展开近七天');
     assert.deepEqual(await evaluate(profile, () => {
       const list = document.querySelector('[aria-label="七日互动"]');

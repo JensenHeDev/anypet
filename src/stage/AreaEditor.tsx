@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { customArea, type Rect, type Size, type StageArea } from '../shared/stageLayout';
 import './area.css';
@@ -13,6 +14,7 @@ interface Props {
 type Point = { x: number; y: number };
 
 export function AreaEditor({ work, minimum, initial, cancel, apply }: Props) {
+  const { t } = useI18n();
   const [rect, setRect] = useState(initial);
   const [below, setBelow] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -38,7 +40,7 @@ export function AreaEditor({ work, minimum, initial, cancel, apply }: Props) {
     if (valid && !waiting && pointer.current === undefined) apply(customArea(rect, work));
   };
   return (
-    <div className="area-editor" role="dialog" aria-modal="true" aria-label="自定义活动区域"
+    <div className="area-editor" role="dialog" aria-modal="true" aria-label={t("自定义活动区域")}
       onContextMenu={e => { e.preventDefault(); cancel(); }}
       onKeyDown={e => {
         if (e.key === 'Enter' && e.target === e.currentTarget) confirm();
@@ -69,16 +71,16 @@ export function AreaEditor({ work, minimum, initial, cancel, apply }: Props) {
       </div>
       <div className="area-toolbar" style={below ? { bottom: 16 } : { top: 16 }}>
         <div className="area-legend">
-          <strong>活动区域{rect && '　' + rect.width + ' × ' + rect.height}</strong>
+          <strong>{t("活动区域")}{rect && '　' + rect.width + ' × ' + rect.height}</strong>
           <span role="status" data-small={rect && !valid && !waiting}>
-            {waiting ? '再点一下对角，完成画框' : rect && !valid
-              ? '请扩大到至少 ' + minW + ' × ' + minH + '，让最大桌宠也能活动'
-              : '拖动画框或依次点两个对角，按 Esc 取消'}
+            {waiting ? t('再点一下对角，完成画框') : rect && !valid
+              ? t('请扩大到至少 {0} × {1}，让最大桌宠也能活动', minW, minH)
+              : t('拖动画框或依次点两个对角，按 Esc 取消')}
           </span>
         </div>
-        <button type="button" onClick={() => setBelow(!below)}>{below ? '工具栏移到顶部' : '工具栏移到底部'}</button>
-        <button type="button" onClick={cancel}>取消</button>
-        <button type="button" className="area-apply" disabled={!valid || waiting} onClick={confirm}>应用区域</button>
+        <button type="button" onClick={() => setBelow(!below)}>{below ? t('工具栏移到顶部') : t('工具栏移到底部')}</button>
+        <button type="button" onClick={cancel}>{t("取消")}</button>
+        <button type="button" className="area-apply" disabled={!valid || waiting} onClick={confirm}>{t("应用区域")}</button>
       </div>
     </div>
   );

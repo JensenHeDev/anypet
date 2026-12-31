@@ -64,7 +64,7 @@ function manifest(index: WardrobeIndex, progress: Growth, memory?: MemoryFile): 
       poseFiles: p.poseFiles && fields(p.poseFiles, ['idle', 'walk', 'sleep', 'happy']),
     })),
     settings: {
-      ...fields(s, ['lockedClickThrough', 'soundEnabled', 'groundOffset', 'petInteractionsEnabled',
+      ...fields(s, ['language', 'lockedClickThrough', 'soundEnabled', 'groundOffset', 'petInteractionsEnabled',
         'autonomousEnabled', 'collisionsEnabled', 'movementMode', 'autoLaunch', 'bubblesEnabled',
         'lastSeenVersion', 'autoDownloadUpdate',
         'lastUpdatePromptVersion', 'lastUpdatePromptAt']),

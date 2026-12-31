@@ -35,6 +35,24 @@ function sandbox(t: TestContext) {
   return root;
 }
 
+test('language survives restart, rejects invalid updates and keeps legacy saves Chinese', t => {
+  const root = sandbox(t);
+  const db = store(root);
+  db.loadState();
+  db.updateSettings({ language: 'en-US' });
+  assert.equal(store(root).loadState().settings.language, 'en-US');
+  const file = statePath(directory(root));
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => db.updateSettings({ language: 'fr' } as never));
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  const saved = JSON.parse(before);
+  for (const language of [undefined, 'fr', null]) {
+    saved.settings.language = language;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    assert.equal(store(root).loadState().settings.language, 'zh-CN');
+  }
+});
+
 test('new wardrobes and settings without reminders start empty', t => {
   const root = sandbox(t);
   assert.deepEqual(store(root).loadState().settings.reminders, []);

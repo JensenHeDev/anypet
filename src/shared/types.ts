@@ -4,6 +4,7 @@ import type { InvitationResult } from './invitations';
 import type { MemoryOptions, PetMemory, Toy } from './memory';
 import type { ReplayRequest, ReplayStatus } from './replay';
 import type { DraftReference, DraftResult, DraftSummary, WorkshopDraft } from './drafts';
+import type { AppLanguage } from './i18n';
 
 export type EyeStyle = 'cute' | 'googly' | 'sleepy';
 export type Liveliness = 'calm' | 'normal' | 'hyper';
@@ -174,6 +175,8 @@ export type PackPreviewResult = { ok: true; preview: PackPreview } |
 export type PackSelection = ShareOptions & { behavior?: boolean; active?: boolean };
 
 export interface GlobalSettings {
+  /** Interface language shared by Studio, Stage, tray and notifications. */
+  language?: AppLanguage;
   lockedClickThrough: boolean;
   soundEnabled: boolean;
   groundOffset: number;
@@ -245,7 +248,7 @@ export interface AutoImportPayload {
   autoDeploy: boolean;
 }
 
-export type StudioModalTarget = `profile:${string}` | 'update' | 'guide' | 'reminders';
+export type StudioModalTarget = `profile:${string}` | 'update' | 'guide' | 'reminders' | 'settings';
 
 export type MemoryResult = { ok: true; memory: PetMemory } | { ok: false; error: string };
 

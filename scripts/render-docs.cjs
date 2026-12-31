@@ -67,12 +67,12 @@ async function paint({ version, images, en, poster }, drawToy) {
   shade.addColorStop(1, '#06122100');
   fill(170, 0, 540, 640, shade);
   c.drawImage(icon, 56, 44, 67, 67);
-  text('AnyPet  v' + version, 139, 76, 23, 350);
+  text('AnyPet  v' + version + t('  ·  源码版', '  ·  Source build'), 139, 76, 23, 350);
   text('WINDOWS 10 / 11   ·   x64', 139, 100, 15, 350, soft, 600, 'Consolas');
   text(t('万物桌宠', 'AnyPet'), 57, 242, en ? 98 : 80, 535, white, 800);
   text(t('把照片变成 2.5D 果冻桌宠', 'Turn a photo into a 2.5D pet'), 62, 304, en ? 35 : 39, 525, cyan, 700);
   text(t('让桌宠陪你专注，休息时提醒你。', 'Let your pet remind you to take a break.'), 64, 373, 26, 510, white);
-  text(t('衣柜批量管理，提醒按需添加。', 'Manage pets together. Pick a reminder.'), 64, 413, 25, 520, soft, 400);
+  text(t('在设置中切换简体中文与英文。', 'Choose English or Simplified Chinese.'), 64, 413, 25, 520, soft, 400);
   ['ball', 'food', 'box'].forEach((kind, i) => toy(kind, 95 + 91 * i, 488, 60));
   text('github.com/JensenHeDev/anypet', 64, 588, 18, 450, soft, 500, 'Consolas');
   if (!poster) return canvas.toDataURL('image/png');
@@ -89,18 +89,18 @@ async function paint({ version, images, en, poster }, drawToy) {
   }
   section(640, '01  /  PROFILE', t('它会记得你们玩过什么', 'Look back at a week of play'));
   screenshot(profile, 64, 800, 507, 540);
-  paragraph(628, 839, t('从「衣柜」打开「性格与档案」', 'Open 衣柜 → 性格与档案'), t([
+  paragraph(628, 839, t('从「衣柜」打开「性格与档案」', 'Wardrobe → Personality & profile'), t([
     '开启「记录近期互动」，就能回看最近七天。',
     '接住才算一次。点「再玩一次」继续玩。'
   ], [
-    'Turn on 记录近期互动 to save seven days of play.',
-    'Only catches count. Choose 再玩一次 to play again.'
+    'Turn on Record recent activity for a week of play.',
+    'Only catches count. Choose Play again for more.'
   ]));
   paragraph(628, 1001, t('想让它主动问你吗？', 'Want an invitation?'), t([
     '再开启「主动邀玩」，它会提起昨天玩过的玩具。',
     '所有宠物每天合计最多问一次，8 秒不答就收起。'
   ], [
-    'Enable 主动邀玩 to hear about yesterday’s games.',
+    'Choose Invite me to play for a game from yesterday.',
     'One invite a day across all pets. It lasts 8 seconds.'
   ]));
   paragraph(628, 1163, t('亲密度从初次见面到心有灵犀', 'Build a bond at your own pace'), t([
@@ -130,9 +130,9 @@ async function paint({ version, images, en, poster }, drawToy) {
     ['小零食', '把零食拖到它面前。它会追上去，吃完开心地跳起来。'],
     ['纸箱', '等它钻进纸箱，点一下箱子，它就会跳出来。']
   ], [
-    ['Fetch  /  弹力球', 'Click the returned ball to throw again, or drag and release to aim.'],
-    ['Snack  /  小零食', 'Move the snack closer. Your pet chases it and hops after eating.'],
-    ['Hide-and-seek  /  纸箱', 'Wait for your pet to hide, then click the box to coax it out.']
+    ['Bouncy ball', 'Click the returned ball to throw again, or drag and release to aim.'],
+    ['Snack', 'Move the snack closer. Your pet chases it and hops after eating.'],
+    ['Cardboard box', 'Wait for your pet to hide, then click the box to coax it out.']
   ]);
   toys.forEach(([title, line], i) => {
     const y = 1551 + 115 * i;
@@ -144,7 +144,7 @@ async function paint({ version, images, en, poster }, drawToy) {
     '接到回传才算一局。第 3 局结束时，两只会一起庆祝。',
     '点球或拖走任意一只可以中止。'
   ], [
-    'Put away any toy. Right-click an idle pet and choose 双宠接球.',
+    'Put toys away. Right-click an idle pet and choose Two-pet catch.',
     'Pick a partner. The pair celebrates after three round trips.',
     'Click the ball or drag either pet to stop.'
   ]), 752);
@@ -161,25 +161,25 @@ async function paint({ version, images, en, poster }, drawToy) {
     '选中「睡觉」，点「替换此姿态」导入透明 PNG。',
     '打开「姿态对齐」，把脚底调到待机图的高度。'
   ], [
-    'Pick 睡觉 → 替换此姿态 and load a transparent PNG.',
-    'Use 姿态对齐 to match the feet to the idle pose.'
+    'Pick Sleep → Replace this pose. Load a transparent PNG.',
+    'Use Pose alignment to line up the feet with Idle.'
   ]), 550);
   paragraph(64, 2465, t('让桌宠待在指定区域', 'Choose a play area'), t([
     '右键打开「活动区域」，选靠底栏或自己画框。',
     '贴地时沿下边缘走，追球也不会跑出框。'
   ], [
-    'Right-click and open 活动区域. Pick a bottom strip',
+    'Right-click and open Play area. Pick a bottom strip',
     'or draw a box. Even a game of fetch stays inside.'
   ]));
   paragraph(664, 2465, t('留到下次再修', 'Come back to a draft'), t([
     '离开前点「保存草稿」，下次从「草稿箱」打开。',
     '点「保存修改并同步到桌面」才会更新原宠。'
   ], [
-    'Pick 保存草稿 and reopen it from 草稿箱 later.',
-    'Use 保存修改并同步到桌面 to update your pet.'
+    'Choose Save draft. Reopen it from Drafts later.',
+    'Apply edits with Save changes and sync to desktop.'
   ]), 550);
   section(2600, '04  /  DESKTOP', t('按 Ctrl + Alt + H 收纳或恢复全体', 'Stow or restore all pets with Ctrl + Alt + H'));
-  paragraph(64, 2776, t('在「提醒」里开始番茄钟', 'Start a Pomodoro in 提醒'), t([
+  paragraph(64, 2776, t('在「提醒」里开始番茄钟', 'Start a Pomodoro in Reminders'), t([
     '每轮专注 25 分钟，轮间休息 5 分钟。',
     '时间和轮数都能改，托盘里可以提前结束。'
   ], [
@@ -191,7 +191,7 @@ async function paint({ version, images, en, poster }, drawToy) {
     '把指针移到目标屏，选「召回到当前屏」。'
   ], [
     'Unplug it and pets return to your main screen.',
-    'Use 召回到当前屏 to regroup on another screen.'
+    'Use Recall to current display to regroup your pets.'
   ]), 550);
   fill(64, 2935, 1152, 1, '#2e485e');
   text('AnyPet  v' + version + '   /   Windows x64', 64, 2997, 21, 501, cyan, 700, 'Consolas');
@@ -201,10 +201,9 @@ async function paint({ version, images, en, poster }, drawToy) {
 }
 
 async function main() {
-  const images = ['../../build/icon.png', 'v' + version + '-profile.png', 'v' + version + '-play.png'];
-  images.unshift('anypet-hero-banner.jpg');
-  const sources = images.map(name => 'data:image/' + (name.endsWith('png') ? 'png' : 'jpeg') +
-    ';base64,' + fs.readFileSync(path.join(assets, name)).toString('base64'));
+  const source = name => 'data:image/' + (name.endsWith('png') ? 'png' : 'jpeg') +
+    ';base64,' + fs.readFileSync(path.join(assets, name)).toString('base64');
+  const artwork = ['anypet-hero-banner.jpg', '../../build/icon.png'].map(source);
   const toyScript = buildSync({ entryPoints: [path.join(root, 'src/stage/drawToy.ts')], bundle: true,
     format: 'iife', globalName: 'toys', write: false }).outputFiles[0].text;
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, offscreen: true } });
@@ -212,7 +211,12 @@ async function main() {
   await win.webContents.executeJavaScript(toyScript);
   const files = [];
   for (const poster of [false, true]) for (const en of [false, true]) {
-    const args = JSON.stringify({ version, images: sources, en, poster });
+    const images = [...artwork];
+    if (poster) {
+      const suffix = en ? '-en.png' : '.png';
+      for (const view of ['profile', 'play']) images.push(source('v' + version + '-' + view + suffix));
+    }
+    const args = JSON.stringify({ version, images, en, poster });
     const data = await win.webContents.executeJavaScript('(' + paint + ')(' + args + ', toys.drawToy)');
     const name = (poster ? 'anypet-promo-poster' : 'anypet-social-preview') +
       (en ? '-en' : '') + (poster ? '.jpg' : '.png');

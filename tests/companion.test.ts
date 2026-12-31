@@ -14,6 +14,11 @@ const spawn = (x = 400, mode: 'roam' | 'ground' = 'ground') =>
   new PetEntity({ ...cat, id: 'pet' + x }, 1280, 720, x, false, mode);
 const tick = (pet: PetEntity) => pet.update(1 / 45, 600, 400, particles, 120, 120);
 
+test('English reactions leave custom lines intact even when they match a translated label', () => {
+  const pet = new PetEntity({ ...cat, customLines: ['衣柜'] }, 1280, 720, 400, false, 'ground');
+  assert.equal(pet.life.react(pet, 'hug', Date.now(), 'en-US').text, '衣柜');
+});
+
 test('old profiles get stable defaults and imported text is bounded', () => {
   assert.equal(personality({ liveliness: 'calm' }), 'lazy');
   assert.equal(personality({ liveliness: 'normal' }), 'curious');
